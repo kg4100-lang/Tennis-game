@@ -14,11 +14,16 @@
 
   const canvas = document.getElementById('court');
   const ctx = canvas.getContext('2d');
+  let DPR = 1;
+  let standsCache = null;
   function resize() {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const changed = dpr !== DPR;
+    DPR = dpr;
     canvas.width = W * dpr;
     canvas.height = H * dpr;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (changed) standsCache = null;
   }
   resize();
   window.addEventListener('resize', resize);
@@ -109,13 +114,223 @@
   const P = S.P, A = S.A;
   window.__courtside = S; // handy for debugging in the console
 
-  const crowd = Array.from({ length: 420 }, () => ({
-    x: Math.random() * W,
-    y: 8 + Math.random() * 150,
-    r: 2 + Math.random() * 2.2,
-    c: pick(['#f4d8c0', '#d9a77f', '#8d5b3c', '#e8c39e', '#5b3a29', '#f2b8a0']),
-    shirt: pick(['#e74c3c', '#3498db', '#f1c40f', '#ecf0f1', '#2ecc71', '#9b59b6', '#34495e', '#e67e22']),
-  })).sort((a, b) => a.y - b.y);
+  // ---------- Stadium bowl ----------
+  // The stands follow a rounded-rectangle ring around the court and rise
+  // row by row. Only the part in front of the camera is built; the stands
+  // behind the camera wrap off the bottom-left and bottom-right edges.
+  const ROWS = 15, ROW_DEPTH = 0.85, ROW_RISE = 0.62, WALL_H = 1.0, NEAR_CUT = -6;
+  const ringPt = (r, th, z) => {
+    const a = 10.6 + r, b = HALF + 7.6 + r;
+    const c = Math.cos(th), s = Math.sin(th);
+    return { x: a * Math.sign(c) * Math.sqrt(Math.abs(c)), y: HALF + b * Math.sign(s) * Math.sqrt(Math.abs(s)), z };
+  };
+  // Angles from the near side, round the far end, back to the near side.
+  const RING_STEPS = 260;
+  const ringAngles = Array.from({ length: RING_STEPS + 1 }, (_, i) => -Math.PI / 2 + (i / RING_STEPS) * Math.PI * 2);
+  const rowZ = (k) => WALL_H + k * ROW_RISE;
+
+  function quadPath(path, pts) {
+    const p = pts.map((q) => proj(q.x, q.y, q.z));
+    path.moveTo(p[0].x, p[0].y);
+    for (let i = 1; i < p.length; i++) path.lineTo(p[i].x, p[i].y);
+    path.closePath();
+  }
+
+  const stadium = (() => {
+    const rows = [];
+    for (let k = 0; k < ROWS; k++) {
+      const riser = new Path2D(), seatA = new Path2D(), seatB = new Path2D();
+      const r0 = k * ROW_DEPTH, r1 = r0 + ROW_DEPTH, z = rowZ(k), zPrev = k ? rowZ(k - 1) : WALL_H;
+      for (let i = 0; i < RING_STEPS; i++) {
+        const t0 = ringAngles[i], t1 = ringAngles[i + 1];
+        const a0 = ringPt(r0, t0, z), a1 = ringPt(r0, t1, z);
+        if (a0.y < NEAR_CUT || a1.y < NEAR_CUT) continue;
+        if (k) quadPath(riser, [ringPt(r0, t0, zPrev), ringPt(r0, t1, zPrev), a1, a0]);
+        const section = Math.floor(((t0 + Math.PI / 2) / (Math.PI * 2)) * 22) % 2;
+        quadPath(section ? seatA : seatB, [a0, a1, ringPt(r1, t1, z), ringPt(r1, t0, z)]);
+      }
+      // fans on this row
+      const fans = [];
+      const rm = r0 + ROW_DEPTH * 0.45;
+      let prev = ringPt(rm, ringAngles[0], z), acc = 0;
+      for (let i = 1; i <= RING_STEPS * 4; i++) {
+        const th = -Math.PI / 2 + (i / (RING_STEPS * 4)) * Math.PI * 2;
+        const q = ringPt(rm, th, z);
+        acc += Math.hypot(q.x - prev.x, q.y - prev.y);
+        prev = q;
+        if (acc < 0.62) continue;
+        acc = 0;
+        if (q.y < NEAR_CUT + 1 || Math.random() > 0.87) continue;
+        const p = proj(q.x, q.y, q.z);
+        if (p.x < -40 || p.x > W + 40 || p.y < -20) continue;
+        fans.push({
+          x: p.x, y: p.y, s: p.s,
+          ph: Math.random() * Math.PI * 2,
+          ex: Math.random(),
+          shirt: pick(['#d94b3d', '#2f7fc1', '#e2b53a', '#e9edf1', '#3bb273', '#8e5cb5', '#3b4a5c', '#e07b39', '#f2f2f2', '#1f2937', '#c2410c', '#0f766e']),
+          skin: pick(['#f1d3b8', '#d9a77f', '#8d5b3c', '#e8c39e', '#5b3a29', '#c68863']),
+          hat: Math.random() < 0.15 ? pick(['#f5f5f5', '#1f2937', '#dc2626', '#facc15']) : null,
+        });
+      }
+      rows.push({ riser, seatA, seatB, fans });
+    }
+    const wall = new Path2D(), wallTop = new Path2D(), floor = new Path2D();
+    const floorPts = [];
+    for (let i = 0; i < RING_STEPS; i++) {
+      const t0 = ringAngles[i], t1 = ringAngles[i + 1];
+      const b0 = ringPt(0, t0, 0), b1 = ringPt(0, t1, 0);
+      if (b0.y < NEAR_CUT || b1.y < NEAR_CUT) continue;
+      quadPath(wall, [b0, b1, ringPt(0, t1, WALL_H), ringPt(0, t0, WALL_H)]);
+      const p0 = proj(b0.x, b0.y, WALL_H), p1 = proj(b1.x, b1.y, WALL_H);
+      wallTop.moveTo(p0.x, p0.y); wallTop.lineTo(p1.x, p1.y);
+      floorPts.push(proj(b0.x, b0.y, 0));
+    }
+    floorPts.forEach((p, i) => (i ? floor.lineTo(p.x, p.y) : floor.moveTo(p.x, p.y)));
+    floor.lineTo(W + 200, H + 200);
+    floor.lineTo(-200, H + 200);
+    floor.closePath();
+    return { rows, wall, wallTop, floor };
+  })();
+
+  function drawFan(c, f, jump) {
+    const s = f.s;
+    const bob = jump > 0 && f.ex < 0.35 + jump * 0.65 ? jump * Math.abs(Math.sin(S.time * 9 + f.ph)) : 0;
+    const y = f.y - bob * s * 0.25;
+    c.fillStyle = f.shirt;
+    c.fillRect(f.x - 0.19 * s, y - 0.56 * s, 0.38 * s, 0.56 * s);
+    c.fillStyle = f.skin;
+    if (s < 9) { c.fillRect(f.x - 0.1 * s, y - 0.8 * s, 0.2 * s, 0.2 * s); return; }
+    c.beginPath(); c.arc(f.x, y - 0.7 * s, 0.12 * s, 0, Math.PI * 2); c.fill();
+    if (f.hat) { c.fillStyle = f.hat; c.fillRect(f.x - 0.13 * s, y - 0.84 * s, 0.26 * s, 0.07 * s); }
+    if (bob > 0.15) {
+      // arms up while cheering
+      c.strokeStyle = f.skin;
+      c.lineWidth = Math.max(1, 0.06 * s);
+      c.beginPath();
+      c.moveTo(f.x - 0.17 * s, y - 0.5 * s); c.lineTo(f.x - 0.28 * s, y - 0.95 * s);
+      c.moveTo(f.x + 0.17 * s, y - 0.5 * s); c.lineTo(f.x + 0.28 * s, y - 0.95 * s);
+      c.stroke();
+    }
+  }
+
+  function drawStands(c, jump) {
+    for (let k = ROWS - 1; k >= 0; k--) {
+      const row = stadium.rows[k];
+      const shade = 1 - k / (ROWS * 2.2);
+      c.fillStyle = `rgb(${Math.round(22 * shade)},${Math.round(30 * shade)},${Math.round(42 * shade)})`;
+      c.fill(row.riser);
+      c.fillStyle = `rgb(${Math.round(38 * shade)},${Math.round(56 * shade)},${Math.round(82 * shade)})`;
+      c.fill(row.seatA);
+      c.fillStyle = `rgb(${Math.round(46 * shade)},${Math.round(66 * shade)},${Math.round(96 * shade)})`;
+      c.fill(row.seatB);
+      row.fans.forEach((f) => drawFan(c, f, jump));
+    }
+  }
+
+  // The resting crowd is drawn once into an offscreen canvas; while fans
+  // are cheering it is drawn live so they can jump.
+  function getStandsCache() {
+    if (standsCache) return standsCache;
+    const c = document.createElement('canvas');
+    c.width = W * DPR;
+    c.height = H * DPR;
+    const cx = c.getContext('2d');
+    cx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    drawStands(cx, 0);
+    standsCache = c;
+    return c;
+  }
+
+  function cheerLevel() {
+    const ch = S.cheer;
+    if (!ch) return 0;
+    const t = ch.age / ch.dur;
+    if (t >= 1) return 0;
+    return ch.power * (t < 0.1 ? t / 0.1 : 1 - (t - 0.1) / 0.9);
+  }
+
+  // ---------- Crowd sound (synthesised with Web Audio, no files needed) ----------
+  const Sound = {
+    ctx: null,
+    noise: null,
+    enabled: true,
+    ensure() {
+      if (!this.ctx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return null;
+        this.ctx = new AC();
+        const len = this.ctx.sampleRate * 2;
+        this.noise = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+        const d = this.noise.getChannelData(0);
+        for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+      }
+      if (this.ctx.state === 'suspended') this.ctx.resume();
+      return this.ctx;
+    },
+    // Crowd roar plus lots of individual claps.
+    applause(power = 1, dur = 2.4) {
+      if (!this.enabled) return;
+      const ac = this.ensure();
+      if (!ac) return;
+      const now = ac.currentTime;
+      const master = ac.createGain();
+      master.gain.value = 0.55;
+      master.connect(ac.destination);
+
+      const roar = ac.createBufferSource();
+      roar.buffer = this.noise;
+      roar.loop = true;
+      const bp = ac.createBiquadFilter();
+      bp.type = 'bandpass'; bp.frequency.value = 650; bp.Q.value = 0.7;
+      const rg = ac.createGain();
+      rg.gain.setValueAtTime(0.0001, now);
+      rg.gain.exponentialRampToValueAtTime(0.25 * power + 0.02, now + 0.2);
+      rg.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+      roar.connect(bp).connect(rg).connect(master);
+      roar.start(now);
+      roar.stop(now + dur + 0.05);
+
+      const claps = Math.round(45 * power * dur);
+      for (let i = 0; i < claps; i++) {
+        const t = now + Math.pow(Math.random(), 1.4) * dur * 0.9;
+        const src = ac.createBufferSource();
+        src.buffer = this.noise;
+        const f = ac.createBiquadFilter();
+        f.type = 'bandpass'; f.frequency.value = 900 + Math.random() * 1800; f.Q.value = 1.2;
+        const g = ac.createGain();
+        const fade = 1 - (t - now) / dur;
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.exponentialRampToValueAtTime(0.06 + 0.12 * fade * Math.random(), t + 0.004);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.05);
+        src.connect(f).connect(g).connect(master);
+        src.start(t, Math.random() * 1.8, 0.06);
+      }
+    },
+    // A disappointed "ohh" for a missed shot.
+    groan() {
+      if (!this.enabled) return;
+      const ac = this.ensure();
+      if (!ac) return;
+      const now = ac.currentTime;
+      const src = ac.createBufferSource();
+      src.buffer = this.noise; src.loop = true;
+      const f = ac.createBiquadFilter();
+      f.type = 'bandpass'; f.Q.value = 2.5;
+      f.frequency.setValueAtTime(520, now);
+      f.frequency.exponentialRampToValueAtTime(260, now + 0.9);
+      const g = ac.createGain();
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.exponentialRampToValueAtTime(0.22, now + 0.15);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 1.0);
+      src.connect(f).connect(g).connect(ac.destination);
+      src.start(now);
+      src.stop(now + 1.05);
+    },
+  };
+  try {
+    const saved = localStorage.getItem('courtside-sound');
+    if (saved === 'off') Sound.enabled = false;
+  } catch (e) { /* storage unavailable: keep default */ }
 
   // ---------- Timers ----------
   function later(ms, fn) { S.timers.push({ t: S.time + ms / 1000, fn }); }
@@ -458,7 +673,7 @@
       const finish = () => {
         S.stats[1 - r].winners++;
         if (o.kind === 'serve') S.stats[1 - r].aces++;
-        pointTo(1 - r, o.winMsg || (r === 1 ? 'Clean winner!' : 'CPU hits a winner past you.'));
+        pointTo(1 - r, o.winMsg || (r === 1 ? 'Clean winner!' : 'CPU hits a winner past you.'), true);
       };
       addSeg(o.from, { ...o.bounce, z: 0 }, d1, o.peak1, () => {
         mark(o.bounce);
@@ -747,7 +962,22 @@
   }
 
   // ---------- End of point ----------
-  function pointTo(w, msg) {
+  // Crowd reaction: the home crowd backs you, but applauds good CPU winners too.
+  function crowdReact(w, big, ev) {
+    let power, dur = 2.6;
+    if (ev === 'match') { power = w === 0 ? 1.4 : 0.8; dur = 4.5; }
+    else if (w === 0) power = clamp(0.65 + (big ? 0.35 : 0) + S.rally * 0.03 + (ev ? 0.2 : 0), 0, 1.3);
+    else if (big) power = 0.45;
+    else power = 0;
+    if (power > 0) {
+      S.cheer = { age: 0, dur, power: Math.min(1, power) };
+      Sound.applause(power, dur);
+    } else {
+      Sound.groan();
+    }
+  }
+
+  function pointTo(w, msg, big = false) {
     S.mode = 'pointOver';
     S.decision = null;
     updateButtons();
@@ -755,6 +985,7 @@
     if (S.rally > S.longest) S.longest = S.rally;
     const ev = awardPoint(w);
     later(350, () => umpireSay(scoreCall(w, ev), ev ? 2.8 : 2.2));
+    crowdReact(w, big, ev);
     let suffix = '';
     if (ev === 'game') suffix = w === 0 ? ' <b>Game, you.</b>' : ' <b>Game, CPU.</b>';
     else if (ev === 'tiebreak') suffix = ` <b>Game. ${S.setGames}-all: tiebreak!</b>`;
@@ -842,6 +1073,7 @@
 
     S.marks.forEach((m) => (m.age += dt));
     S.marks = S.marks.filter((m) => m.age < S.surf.markLife);
+    if (S.cheer) { S.cheer.age += dt; if (S.cheer.age > S.cheer.dur) S.cheer = null; }
     const u = S.umpire;
     if (u.say) { u.say.age += dt; if (u.say.age > u.say.dur) u.say = null; }
     S.judges.forEach((j) => {
@@ -882,32 +1114,39 @@
   }
 
   function drawBackground() {
-    const g = ctx.createLinearGradient(0, 0, 0, 200);
-    g.addColorStop(0, '#0b1724');
-    g.addColorStop(1, '#16283a');
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, '#0a1420');
+    g.addColorStop(1, '#101c2a');
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, W, H);
-    // crowd
-    crowd.forEach((c) => {
-      ctx.fillStyle = c.shirt;
-      ctx.fillRect(c.x - c.r, c.y + c.r * 0.6, c.r * 2, c.r * 1.6);
-      ctx.fillStyle = c.c;
-      ctx.beginPath();
-      ctx.arc(c.x, c.y, c.r * 0.75, 0, Math.PI * 2);
-      ctx.fill();
+    // stands all the way round
+    const jump = cheerLevel();
+    if (jump > 0.01) drawStands(ctx, jump);
+    else ctx.drawImage(getStandsCache(), 0, 0, W, H);
+    // floodlight haze
+    [[60, 0], [W - 60, 0]].forEach(([x, y]) => {
+      const lg = ctx.createRadialGradient(x, y, 0, x, y, 260);
+      lg.addColorStop(0, 'rgba(255,250,220,.22)');
+      lg.addColorStop(1, 'rgba(255,250,220,0)');
+      ctx.fillStyle = lg;
+      ctx.fillRect(x - 260, 0, 520, 260);
     });
-    // back wall
+    // courtside wall + floor
     const sf = S.surf;
-    const wallTop = proj(0, L + 7, 1.2).y;
     ctx.fillStyle = sf.wall;
-    ctx.fillRect(0, wallTop - 4, W, proj(0, L + 7, 0).y - wallTop + 4);
-    ctx.fillStyle = 'rgba(255,255,255,.08)';
-    ctx.font = '700 13px system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('C O U R T S I D E', CX, wallTop + 11);
-    // surround
+    ctx.fill(stadium.wall);
+    ctx.strokeStyle = 'rgba(255,255,255,.35)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke(stadium.wallTop);
     ctx.fillStyle = sf.surround;
-    ctx.fillRect(0, proj(0, L + 7, 0).y, W, H);
+    ctx.fill(stadium.floor);
+    const wallMid = proj(0, L + 7.6, WALL_H * 0.45);
+    ctx.fillStyle = 'rgba(255,255,255,.55)';
+    ctx.font = `800 ${Math.round(wallMid.s * 0.55)}px system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('C O U R T S I D E', CX, wallMid.y);
+    ctx.textBaseline = 'alphabetic';
     const RX = DW + 3.6;
     poly([[-RX, -6], [RX, -6], [RX, L + 6.4], [-RX, L + 6.4]], sf.runoff);
     if (sf.stripe) {
@@ -1293,6 +1532,7 @@
       seg.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
       S.settings[seg.dataset.name] = b.dataset.value;
       if (seg.dataset.name === 'surface') previewSurface();
+      if (seg.dataset.name === 'sound') setSound(b.dataset.value === 'on');
     }));
   });
   // Show the chosen surface behind the menu straight away.
@@ -1301,7 +1541,29 @@
     $('#surface-desc').textContent = S.surf.desc;
   }
   previewSurface();
-  $('#start-btn').addEventListener('click', startMatch);
+
+  function setSound(on) {
+    Sound.enabled = on;
+    try { localStorage.setItem('courtside-sound', on ? 'on' : 'off'); } catch (e) { /* ignore */ }
+    const t = $('#sound-toggle');
+    t.textContent = `Crowd sound: ${on ? 'On' : 'Off'}`;
+    t.setAttribute('aria-pressed', String(on));
+    $$('.seg[data-name="sound"] button').forEach((b) => b.classList.toggle('on', (b.dataset.value === 'on') === on));
+    if (on) Sound.ensure();
+  }
+  // reflect the saved choice without creating audio before a click
+  (() => {
+    const on = Sound.enabled;
+    const t = $('#sound-toggle');
+    t.textContent = `Crowd sound: ${on ? 'On' : 'Off'}`;
+    t.setAttribute('aria-pressed', String(on));
+    $$('.seg[data-name="sound"] button').forEach((b) => b.classList.toggle('on', (b.dataset.value === 'on') === on));
+  })();
+  $('#sound-toggle').addEventListener('click', () => setSound(!Sound.enabled));
+  $('#start-btn').addEventListener('click', () => {
+    if (Sound.enabled) Sound.ensure(); // browsers only allow audio after a click
+    startMatch();
+  });
 
   window.addEventListener('keydown', (e) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;

@@ -272,6 +272,18 @@ canvas#court {
 .shot.serve { border-color: #3d6491; }
 
 .aim-row { display: flex; align-items: center; gap: 10px; margin-top: 10px; flex-wrap: wrap; }
+.sound-toggle {
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  border-radius: 999px;
+  padding: 5px 12px;
+  font-size: 13px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.sound-toggle:hover { background: #22395a; }
+.sound-toggle[aria-pressed="false"] { color: var(--muted); }
+.sound-toggle[aria-pressed="true"]::before { content: "♪ "; color: var(--accent); }
 .rally { margin-left: auto; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
 
 @media (max-width: 640px) {
