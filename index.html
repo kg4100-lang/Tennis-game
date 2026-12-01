@@ -8,7 +8,7 @@
 </head>
 <body>
   <header class="topbar">
-    <div class="brand"><span class="ball-icon"></span>Courtside</div>
+    <div class="brand"><span class="ball-icon"></span>Courtside <span class="surface-tag" id="surface-tag"></span></div>
     <table class="scoreboard" id="scoreboard" aria-label="Score">
       <tbody>
         <tr id="row-player"><td class="srv"></td><td class="name"><span class="swatch you"></span>You</td></tr>
@@ -34,6 +34,15 @@
               <button data-value="hard">Hard</button>
             </div>
           </div>
+          <div class="opt-group">
+            <span class="opt-label">Court</span>
+            <div class="seg" data-name="surface">
+              <button data-value="hard" class="on">Hard</button>
+              <button data-value="clay">Clay</button>
+              <button data-value="grass">Grass</button>
+            </div>
+          </div>
+          <p class="surface-desc" id="surface-desc"></p>
           <div class="opt-group">
             <span class="opt-label">Match</span>
             <div class="seg" data-name="length">

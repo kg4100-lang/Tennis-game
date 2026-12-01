@@ -42,6 +42,33 @@
     bo3:   { setGames: 6, bestOf: 3 },
   };
 
+  // Court surfaces: look + how the ball behaves.
+  //  speed  – multiplies flight time (higher = slower court, more time to decide)
+  //  bounce – multiplies bounce height
+  //  pace   – pressure added to drives and serves
+  //  slice / drop – pressure / winner chance added to those shots
+  //  ace    – multiplies ace chance
+  const SURFACES = {
+    hard: {
+      name: 'Hard court', speed: 1.0, bounce: 1.0, pace: 0, slice: 0, drop: 0, ace: 1,
+      desc: 'Medium pace with a true, predictable bounce. No style is favoured.',
+      surround: '#2b6a5c', runoff: '#337a6a', outer: '#2f5f9e', inner: '#3168ad', wall: '#123a5a',
+      mark: [20, 30, 45], markLife: 2.5,
+    },
+    clay: {
+      name: 'Clay court', speed: 1.17, bounce: 1.35, pace: -0.06, slice: -0.03, drop: 0.09, ace: 0.55,
+      desc: 'Slow with a high bounce. Long rallies, fewer aces, and drop shots work well. Ball marks stay on the court.',
+      surround: '#7e4426', runoff: '#b2603b', outer: '#b2603b', inner: '#bb6741', wall: '#1f4d33',
+      mark: [110, 50, 25], markLife: 7,
+    },
+    grass: {
+      name: 'Grass court', speed: 0.82, bounce: 0.65, pace: 0.05, slice: 0.09, drop: 0.02, ace: 1.6,
+      desc: 'Fast with a low bounce. Big serves and low slices are deadly, and you get less time to decide.',
+      surround: '#2c5e2f', runoff: '#4a8a3b', outer: '#4a8a3b', inner: '#4a8a3b', wall: '#1d3b2a',
+      stripe: '#58993f', mark: [35, 70, 25], markLife: 3,
+    },
+  };
+
   const SERVES = {
     flat:  { fault: 0.34, pr: 0.74, x: 0.45, peak: 0.25, speed: 1.0,  ace: 0.11, name: 'flat serve' },
     slice: { fault: 0.22, pr: 0.6,  x: 3.45, peak: 0.45, speed: 1.12, ace: 0.07, name: 'slice serve' },
@@ -55,8 +82,15 @@
 
   const S = {
     mode: 'menu',
-    settings: { diff: 'medium', length: 'quick' },
+    settings: { diff: 'medium', length: 'quick', surface: 'hard' },
     ts: 1.15, skill: 0.6, setGames: 4, bestOf: 1,
+    surf: SURFACES.hard,
+    umpire: { x: -(DW + 1.5), y: HALF, say: null },
+    judges: [
+      { x: -6.5, y: 1.6 }, { x: 6.5, y: 1.6 },
+      { x: -6.6, y: L - 1.6 }, { x: 6.6, y: L - 1.6 },
+      { x: -2.6, y: L + 3.4 }, { x: 2.6, y: L + 3.4 },
+    ].map((j) => ({ ...j, call: null })),
     time: 0,
     P: mkPlayer('#3b82f6', '#1e3a8a'),
     A: mkPlayer('#ef5b4c', '#7f1d1d'),
@@ -104,6 +138,38 @@
   function place(e, x, y) { e.x = e.tx = x; e.y = e.ty = y; e.v = 4; }
 
   function flash(text, color = '#ffffff') { S.flash = { text, color, age: 0 }; }
+
+  // ---------- Officials ----------
+  function umpireSay(text, dur = 2.4) { S.umpire.say = { text, age: 0, dur }; }
+  function callLine(x, y, text) {
+    let best = null, bd = Infinity;
+    S.judges.forEach((j) => {
+      const d = Math.hypot(j.x - x, j.y - y);
+      if (d < bd) { bd = d; best = j; }
+    });
+    if (best) best.call = { text, age: 0, dur: 1.6 };
+  }
+
+  function scoreCall(w, ev) {
+    const name = (i) => (i === 0 ? 'You' : 'CPU');
+    const sc = S.score;
+    if (ev === 'match') return `Game, set and match: ${name(w)}`;
+    if (ev === 'set') return `Game and set: ${name(w)}`;
+    if (ev === 'tiebreak') return `Game ${name(w)}. ${S.setGames} games all, tiebreak`;
+    if (ev === 'game') {
+      const g = sc.games;
+      const lead = g[0] === g[1] ? `${g[0]} games all`
+        : g[0] > g[1] ? `You lead ${g[0]}–${g[1]}` : `CPU leads ${g[1]}–${g[0]}`;
+      return `Game ${name(w)}. ${lead}`;
+    }
+    const [a, b] = sc.points;
+    if (sc.tiebreak) return a === b ? `${a} all` : `${Math.max(a, b)}–${Math.min(a, b)} ${name(a > b ? 0 : 1)}`;
+    const words = ['Love', 'Fifteen', 'Thirty', 'Forty'];
+    if (a >= 3 && b >= 3) return a === b ? 'Deuce' : `Advantage ${name(a > b ? 0 : 1)}`;
+    if (a === b) return `${words[a]} all`;
+    const srv = currentServer();
+    return `${words[sc.points[srv]]}–${words[sc.points[1 - srv]]}`;
+  }
 
   // ---------- Score ----------
   function newScore() {
@@ -244,7 +310,12 @@
   // ---------- Point flow ----------
   function startMatch() {
     const d = DIFFS[S.settings.diff], l = LENGTHS[S.settings.length];
-    S.ts = d.ts; S.skill = d.skill; S.setGames = l.setGames; S.bestOf = l.bestOf;
+    S.surf = SURFACES[S.settings.surface];
+    S.ts = d.ts * S.surf.speed; S.skill = d.skill; S.setGames = l.setGames; S.bestOf = l.bestOf;
+    const tag = $('#surface-tag');
+    tag.textContent = S.surf.name;
+    tag.className = `surface-tag ${S.settings.surface}`;
+    umpireSay('Ready… play!', 2);
     S.score = newScore();
     S.stats = newStats();
     S.longest = 0;
@@ -325,6 +396,7 @@
       const r = Math.random();
       const done = () => {
         flash('FAULT', '#fbbf24');
+        if (r < 0.45) umpireSay('Fault', 1.6);
         if (S.serveNum === 1) {
           S.serveNum = 2;
           say(`Fault on the ${sp.name}.`);
@@ -343,6 +415,7 @@
         const fy = r < 0.75 ? HALF + toward * (SVC + rand(0.3, 1.3)) : by;
         addSeg(from, { x: fx, y: fy, z: 0 }, total * 0.7, sp.peak, () => {
           mark({ x: fx, y: fy });
+          callLine(fx, fy, 'FAULT!');
           done();
           addSeg(S.ball, { x: fx * 1.3, y: fy + toward * 5, z: 0.3 }, total * 0.6, 0.5);
         });
@@ -354,10 +427,10 @@
     S.rally = 1;
     updateRally();
     const receiver = 1 - srv;
-    let pressure = sp.pr + rand(-0.08, 0.08);
+    let pressure = sp.pr + rand(-0.08, 0.08) + S.surf.pace;
     if (srv === 1) pressure += (S.skill - 0.5) * 0.15;
     pressure = clamp(pressure, 0.05, 0.95);
-    const aceChance = sp.ace * (srv === 1 ? 0.4 + S.skill * 0.6 : 1);
+    const aceChance = sp.ace * S.surf.ace * (srv === 1 ? 0.4 + S.skill * 0.6 : 1);
     const unreachable = Math.random() < aceChance;
     const contact = {
       x: clamp(bx + (bx - from.x) * 0.25, -6, 6),
@@ -366,7 +439,7 @@
     };
     deliver(receiver, {
       from, bounce: { x: bx, y: by }, contact, total,
-      peak1: sp.peak, peak2: kind === 'kick' ? 1.0 : 0.6,
+      peak1: sp.peak, peak2: (kind === 'kick' ? 1.0 : 0.6) * S.surf.bounce,
       inc: { pressure, kind: 'serve' }, unreachable, kind: 'serve',
       winMsg: srv === 0 ? `Ace! Your ${sp.name} was untouchable.` : `Ace from the CPU.`,
     });
@@ -558,6 +631,7 @@
       }
       addSeg(from, { x: bx, y: by, z: 0 }, dur * 0.75, kind === 'slice' ? 0.7 : 1.4, () => {
         mark({ x: bx, y: by });
+        callLine(bx, by, 'OUT!');
         done();
         addSeg(S.ball, { x: bx * 1.2, y: by + dir * 4, z: 0.3 }, dur * 0.5, 0.4);
       });
@@ -580,9 +654,16 @@
       ? { x: bx + rand(-0.3, 0.3), y: by + dir * 1.7, z: 0.35 }
       : { x: clamp(bx + (bx - from.x) * 0.22, -6, 6), y: farBase + dir * 0.7, z: 0.9 };
 
+    // Surface effects on how hard the shot is to handle.
+    const surf = S.surf;
+    if (kind === 'drive') pr += surf.pace;
+    else if (kind === 'slice') pr += surf.slice;
+    else dropWin = clamp(dropWin + surf.drop, 0, 0.75);
+    pr = clamp(pr, 0.05, 0.97);
+
     const total = (kind === 'drive' ? 1.6 - 0.6 * pr : kind === 'slice' ? 1.85 : 1.55) * S.ts;
     const peak1 = kind === 'drive' ? 1.0 + (1 - pr) * 0.9 : kind === 'slice' ? 0.6 : 2.0;
-    const peak2 = kind === 'drive' ? 0.8 : kind === 'slice' ? 0.35 : 0.25;
+    const peak2 = (kind === 'drive' ? 0.8 : kind === 'slice' ? 0.35 : 0.25) * surf.bounce;
 
     let unreachable;
     if (kind === 'drop') unreachable = Math.random() < dropWin;
@@ -673,6 +754,7 @@
     setIncoming(null);
     if (S.rally > S.longest) S.longest = S.rally;
     const ev = awardPoint(w);
+    later(350, () => umpireSay(scoreCall(w, ev), ev ? 2.8 : 2.2));
     let suffix = '';
     if (ev === 'game') suffix = w === 0 ? ' <b>Game, you.</b>' : ' <b>Game, CPU.</b>';
     else if (ev === 'tiebreak') suffix = ` <b>Game. ${S.setGames}-all: tiebreak!</b>`;
@@ -759,7 +841,12 @@
     updateEntity(A, dt);
 
     S.marks.forEach((m) => (m.age += dt));
-    S.marks = S.marks.filter((m) => m.age < 2.5);
+    S.marks = S.marks.filter((m) => m.age < S.surf.markLife);
+    const u = S.umpire;
+    if (u.say) { u.say.age += dt; if (u.say.age > u.say.dur) u.say = null; }
+    S.judges.forEach((j) => {
+      if (j.call) { j.call.age += dt; if (j.call.age > j.call.dur) j.call = null; }
+    });
     if (S.flash) { S.flash.age += dt; if (S.flash.age > 1.3) S.flash = null; }
 
     // decision timer
@@ -810,20 +897,32 @@
       ctx.fill();
     });
     // back wall
+    const sf = S.surf;
     const wallTop = proj(0, L + 7, 1.2).y;
-    ctx.fillStyle = '#123a5a';
+    ctx.fillStyle = sf.wall;
     ctx.fillRect(0, wallTop - 4, W, proj(0, L + 7, 0).y - wallTop + 4);
     ctx.fillStyle = 'rgba(255,255,255,.08)';
     ctx.font = '700 13px system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText('C O U R T S I D E', CX, wallTop + 11);
     // surround
-    ctx.fillStyle = '#2b6a5c';
+    ctx.fillStyle = sf.surround;
     ctx.fillRect(0, proj(0, L + 7, 0).y, W, H);
-    poly([[-DW - 3.6, -6], [DW + 3.6, -6], [DW + 3.6, L + 6.4], [-DW - 3.6, L + 6.4]], '#337a6a');
-    // court
-    poly([[-DW, 0], [DW, 0], [DW, L], [-DW, L]], '#2f5f9e');
-    poly([[-SW, 0], [SW, 0], [SW, L], [-SW, L]], '#3168ad');
+    const RX = DW + 3.6;
+    poly([[-RX, -6], [RX, -6], [RX, L + 6.4], [-RX, L + 6.4]], sf.runoff);
+    if (sf.stripe) {
+      // mowing stripes across the whole lawn
+      for (let y = -6, i = 0; y < L + 6.4; y += 2.2, i++) {
+        if (i % 2) poly([[-RX, y], [RX, y], [RX, Math.min(y + 2.2, L + 6.4)], [-RX, Math.min(y + 2.2, L + 6.4)]], sf.stripe);
+      }
+      // worn baseline areas
+      [[0, -1.4, 1.2], [L, L - 1.2, L + 1.4]].forEach(([, y0, y1]) => {
+        poly([[-2.6, y0], [2.6, y0], [2.6, y1], [-2.6, y1]], 'rgba(170,150,90,.35)');
+      });
+    } else {
+      poly([[-DW, 0], [DW, 0], [DW, L], [-DW, L]], sf.outer);
+      poly([[-SW, 0], [SW, 0], [SW, L], [-SW, L]], sf.inner);
+    }
 
     ctx.strokeStyle = 'rgba(255,255,255,.92)';
     line(-DW, 0, DW, 0, 2.5);
@@ -842,8 +941,9 @@
   function drawMarks() {
     S.marks.forEach((m) => {
       const p = proj(m.x, m.y);
-      const a = 1 - m.age / 2.5;
-      ctx.fillStyle = `rgba(20,30,45,${0.45 * a})`;
+      const a = 1 - m.age / S.surf.markLife;
+      const [r, g, b] = S.surf.mark;
+      ctx.fillStyle = `rgba(${r},${g},${b},${0.5 * a})`;
       ctx.beginPath();
       ctx.ellipse(p.x, p.y, 0.16 * p.s, 0.07 * p.s, 0, 0, Math.PI * 2);
       ctx.fill();
@@ -1009,6 +1109,138 @@
     ctx.restore();
   }
 
+  // ---------- Officials drawing ----------
+  const SKIN = '#e2b893';
+
+  function drawUmpire() {
+    const u = S.umpire;
+    const g = proj(u.x, u.y, 0), seat = proj(u.x, u.y, 2.1), s = g.s;
+    // ladder chair
+    ctx.strokeStyle = '#1c2836';
+    ctx.lineCap = 'round';
+    ctx.lineWidth = Math.max(2, 0.07 * s);
+    ctx.beginPath();
+    ctx.moveTo(g.x - 0.35 * s, g.y); ctx.lineTo(seat.x - 0.25 * s, seat.y);
+    ctx.moveTo(g.x + 0.35 * s, g.y); ctx.lineTo(seat.x + 0.25 * s, seat.y);
+    ctx.stroke();
+    ctx.lineWidth = Math.max(1, 0.035 * s);
+    for (let z = 0.45; z < 2.0; z += 0.45) {
+      const a = proj(u.x, u.y, z);
+      const half = lerp(0.35, 0.25, z / 2.1) * s;
+      ctx.beginPath(); ctx.moveTo(a.x - half, a.y); ctx.lineTo(a.x + half, a.y); ctx.stroke();
+    }
+    // seat + canopy
+    ctx.fillStyle = '#26384d';
+    ctx.fillRect(seat.x - 0.4 * s, seat.y - 0.06 * s, 0.8 * s, 0.12 * s);
+    const can = proj(u.x, u.y, 3.25);
+    ctx.fillStyle = '#e8ecf1';
+    ctx.beginPath();
+    ctx.moveTo(can.x - 0.55 * s, can.y + 0.1 * s);
+    ctx.lineTo(can.x + 0.55 * s, can.y + 0.1 * s);
+    ctx.lineTo(can.x + 0.42 * s, can.y - 0.08 * s);
+    ctx.lineTo(can.x - 0.42 * s, can.y - 0.08 * s);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#1c2836';
+    ctx.lineWidth = Math.max(1, 0.04 * s);
+    ctx.beginPath(); ctx.moveTo(seat.x - 0.38 * s, seat.y); ctx.lineTo(can.x - 0.5 * s, can.y + 0.1 * s); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(seat.x + 0.38 * s, seat.y); ctx.lineTo(can.x + 0.5 * s, can.y + 0.1 * s); ctx.stroke();
+    // umpire: blazer, shirt, head
+    const sh = proj(u.x, u.y, 2.75);
+    ctx.fillStyle = '#1e3a5f';
+    roundRect(seat.x - 0.2 * s, sh.y, 0.4 * s, seat.y - sh.y, 0.06 * s);
+    ctx.fillStyle = '#f1f5f9';
+    ctx.fillRect(seat.x - 0.05 * s, sh.y + 0.02 * s, 0.1 * s, 0.25 * s);
+    const head = proj(u.x, u.y, 2.92);
+    ctx.fillStyle = SKIN;
+    ctx.beginPath(); ctx.arc(head.x, head.y, 0.12 * s, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#4b3621';
+    ctx.beginPath(); ctx.arc(head.x, head.y - 0.03 * s, 0.125 * s, Math.PI, 0); ctx.fill();
+    // microphone
+    ctx.strokeStyle = '#111';
+    ctx.lineWidth = Math.max(1, 0.03 * s);
+    ctx.beginPath(); ctx.moveTo(seat.x + 0.25 * s, seat.y - 0.1 * s); ctx.lineTo(head.x + 0.12 * s, head.y + 0.1 * s); ctx.stroke();
+  }
+
+  function drawJudge(j) {
+    const g = proj(j.x, j.y, 0), s = g.s;
+    const seat = proj(j.x, j.y, 0.5);
+    // shadow + chair
+    ctx.fillStyle = 'rgba(0,0,0,.22)';
+    ctx.beginPath(); ctx.ellipse(g.x, g.y, 0.35 * s, 0.1 * s, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#1c2836';
+    ctx.lineWidth = Math.max(1.5, 0.05 * s);
+    ctx.beginPath();
+    ctx.moveTo(g.x - 0.2 * s, g.y); ctx.lineTo(seat.x - 0.2 * s, seat.y);
+    ctx.moveTo(g.x + 0.2 * s, g.y); ctx.lineTo(seat.x + 0.2 * s, seat.y);
+    ctx.stroke();
+    // legs
+    ctx.strokeStyle = '#2a2f3a';
+    ctx.lineWidth = Math.max(2, 0.09 * s);
+    ctx.beginPath();
+    ctx.moveTo(seat.x - 0.08 * s, seat.y); ctx.lineTo(g.x - 0.1 * s, g.y - 0.02 * s);
+    ctx.moveTo(seat.x + 0.08 * s, seat.y); ctx.lineTo(g.x + 0.1 * s, g.y - 0.02 * s);
+    ctx.stroke();
+    // torso
+    const sh = proj(j.x, j.y, 1.1);
+    ctx.fillStyle = '#1e3a5f';
+    roundRect(seat.x - 0.18 * s, sh.y, 0.36 * s, seat.y - sh.y, 0.05 * s);
+    // arm: points out sideways when making a call
+    const out = j.x < 0 ? -1 : 1;
+    ctx.strokeStyle = '#1e3a5f';
+    ctx.lineWidth = Math.max(2, 0.08 * s);
+    ctx.beginPath();
+    ctx.moveTo(sh.x + out * 0.16 * s, sh.y + 0.06 * s);
+    if (j.call) ctx.lineTo(sh.x + out * 0.62 * s, sh.y - 0.04 * s);
+    else ctx.lineTo(sh.x + out * 0.22 * s, seat.y - 0.05 * s);
+    ctx.stroke();
+    // head + cap
+    const head = proj(j.x, j.y, 1.25);
+    ctx.fillStyle = SKIN;
+    ctx.beginPath(); ctx.arc(head.x, head.y, 0.11 * s, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#e8ecf1';
+    ctx.beginPath(); ctx.arc(head.x, head.y - 0.03 * s, 0.115 * s, Math.PI, 0); ctx.fill();
+  }
+
+  function bubble(x, y, text, strong) {
+    ctx.font = `${strong ? 800 : 700} 13px system-ui, sans-serif`;
+    const w = ctx.measureText(text).width + 16, h = 24;
+    const bx = clamp(x - w / 2, 4, W - w - 4), by = Math.max(4, y - h - 8);
+    ctx.fillStyle = strong ? '#fde047' : '#ffffff';
+    ctx.strokeStyle = 'rgba(0,0,0,.35)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(bx + 6, by);
+    ctx.arcTo(bx + w, by, bx + w, by + h, 6);
+    ctx.arcTo(bx + w, by + h, bx, by + h, 6);
+    ctx.lineTo(clamp(x + 6, bx + 10, bx + w - 4), by + h);
+    ctx.lineTo(clamp(x, bx + 6, bx + w - 6), by + h + 7);
+    ctx.lineTo(clamp(x - 4, bx + 4, bx + w - 10), by + h);
+    ctx.arcTo(bx, by + h, bx, by, 6);
+    ctx.arcTo(bx, by, bx + w, by, 6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#111827';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, bx + w / 2, by + h / 2 + 1);
+    ctx.textBaseline = 'alphabetic';
+  }
+
+  function drawCalls() {
+    const u = S.umpire;
+    if (u.say) {
+      const h = proj(u.x, u.y, 3.3);
+      bubble(h.x, h.y, u.say.text, false);
+    }
+    S.judges.forEach((j) => {
+      if (!j.call) return;
+      const h = proj(j.x, j.y, 1.5);
+      bubble(h.x, h.y, j.call.text, true);
+    });
+  }
+
   function drawLabels() {
     // small tag above the far player so it's easy to spot
     const p = proj(A.x, A.y, 2.15);
@@ -1030,8 +1262,11 @@
       { y: HALF, fn: drawNet },
       { y: P.y, fn: () => drawPlayer(P, false) },
       { y: S.ball.y + 0.01, fn: drawBall },
+      { y: HALF - 0.01, fn: drawUmpire },
+      ...S.judges.map((j) => ({ y: j.y, fn: () => drawJudge(j) })),
     ];
     items.sort((a, b) => b.y - a.y).forEach((it) => it.fn());
+    drawCalls();
     if (S.mode !== 'menu') drawLabels();
     drawFlash();
   }
@@ -1057,8 +1292,15 @@
     seg.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
       seg.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
       S.settings[seg.dataset.name] = b.dataset.value;
+      if (seg.dataset.name === 'surface') previewSurface();
     }));
   });
+  // Show the chosen surface behind the menu straight away.
+  function previewSurface() {
+    S.surf = SURFACES[S.settings.surface];
+    $('#surface-desc').textContent = S.surf.desc;
+  }
+  previewSurface();
   $('#start-btn').addEventListener('click', startMatch);
 
   window.addEventListener('keydown', (e) => {

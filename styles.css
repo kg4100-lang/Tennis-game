@@ -158,6 +158,27 @@ canvas#court {
 .seg button.on { background: var(--accent); color: #1a2400; font-weight: 700; }
 .seg button.on kbd { background: rgba(0,0,0,.12); color: #1a2400; border-color: rgba(0,0,0,.25); }
 
+.surface-desc {
+  margin: -2px 0 6px 92px;
+  color: var(--muted);
+  font-size: 13px;
+  min-height: 1.45em;
+}
+.surface-tag {
+  font-size: 12px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  letter-spacing: .4px;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.surface-tag:empty { display: none; }
+.surface-tag.hard { background: #2f5f9e; color: #dbeafe; }
+.surface-tag.clay { background: #b5603a; color: #fff1e6; }
+.surface-tag.grass { background: #4c8a3c; color: #ecfccb; }
+@media (max-width: 640px) { .surface-desc { margin-left: 0; } }
+
 .howto { margin: 14px 0 8px; padding-left: 18px; color: #c6d3e2; font-size: 14px; }
 .howto li { margin: 4px 0; }
 .keys { color: var(--muted); font-size: 13px; margin: 8px 0 16px; }
@@ -215,7 +236,7 @@ canvas#court {
 
 .shot-row, .serve-row {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
 }
 .serve-row { grid-template-columns: auto repeat(3, 1fr); align-items: stretch; margin-bottom: 8px; }
@@ -228,7 +249,7 @@ canvas#court {
   flex-direction: column;
   align-items: flex-start;
   gap: 2px;
-  padding: 10px 12px 10px 12px;
+  padding: 10px 34px 10px 12px;
   border: 1px solid var(--line);
   border-radius: 10px;
   background: var(--panel-2);
@@ -238,7 +259,7 @@ canvas#court {
 }
 .shot kbd { position: absolute; top: 8px; right: 8px; }
 .shot .t { font-weight: 800; font-size: 16px; }
-.shot .d { font-size: 12px; color: var(--muted); padding-right: 18px; }
+.shot .d { font-size: 12px; color: var(--muted); }
 .shot:hover:not(:disabled) { background: #22395a; border-color: #3d6491; }
 .shot:active:not(:disabled) { transform: translateY(1px); }
 .shot:disabled { opacity: .35; cursor: default; }
@@ -256,8 +277,10 @@ canvas#court {
 @media (max-width: 640px) {
   .topbar { flex-direction: column; align-items: stretch; }
   .scoreboard { align-self: center; }
-  .shot-row { grid-template-columns: repeat(2, 1fr); }
-  .serve-row { grid-template-columns: repeat(3, 1fr); }
+  .shot-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .serve-row { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .shot .t { font-size: 15px; }
+  .overlay { position: fixed; z-index: 20; align-items: flex-start; }
   .serve-row .row-label { grid-column: 1 / -1; }
   .shot .d { display: none; }
   .opt-label { width: 100%; }
