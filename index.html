@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Courtside Tennis</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="ball-icon"></span>Courtside</div>
+    <table class="scoreboard" id="scoreboard" aria-label="Score">
+      <tbody>
+        <tr id="row-player"><td class="srv"></td><td class="name"><span class="swatch you"></span>You</td></tr>
+        <tr id="row-ai"><td class="srv"></td><td class="name"><span class="swatch cpu"></span>CPU</td></tr>
+      </tbody>
+    </table>
+  </header>
+
+  <main>
+    <div class="stage">
+      <canvas id="court" width="900" height="580"></canvas>
+
+      <div class="overlay" id="overlay">
+        <div class="panel">
+          <h1>Courtside</h1>
+          <p class="lead">You're on court against the computer. The game runs your footwork. You pick the shot before the ball gets to you.</p>
+
+          <div class="opt-group">
+            <span class="opt-label">Difficulty</span>
+            <div class="seg" data-name="diff">
+              <button data-value="easy">Easy</button>
+              <button data-value="medium" class="on">Medium</button>
+              <button data-value="hard">Hard</button>
+            </div>
+          </div>
+          <div class="opt-group">
+            <span class="opt-label">Match</span>
+            <div class="seg" data-name="length">
+              <button data-value="quick" class="on">Quick set (to 4)</button>
+              <button data-value="set">1 set (to 6)</button>
+              <button data-value="bo3">Best of 3</button>
+            </div>
+          </div>
+
+          <ul class="howto">
+            <li><b>Forehand / Backhand</b>: only the side the ball is coming to lights up. Hits harder, but you'll miss more against a heavy ball.</li>
+            <li><b>Slice</b>: always available. Safe and low, and it takes pace off the CPU's reply.</li>
+            <li><b>Drop shot</b>: always available. Can win the point outright, but it's risky off a fast ball.</li>
+            <li><b>Choose early</b>. The sooner you commit, the better your preparation and the cleaner the shot.</li>
+            <li><b>Aim</b>: left, center or right. Hitting toward the open court adds pressure, and aiming at the lines adds risk.</li>
+          </ul>
+          <p class="keys">Keys: <kbd>1</kbd> Forehand · <kbd>2</kbd> Backhand · <kbd>3</kbd> Slice · <kbd>4</kbd> Drop · <kbd>←</kbd><kbd>↑</kbd><kbd>→</kbd> Aim</p>
+
+          <button class="primary" id="start-btn">Start match</button>
+        </div>
+      </div>
+    </div>
+
+    <section class="controls">
+      <div class="status-row">
+        <div id="message" class="message">Choose your settings to begin.</div>
+        <div class="incoming">
+          <span class="lbl">Incoming</span>
+          <span class="meter"><i id="incoming-fill"></i></span>
+          <b id="incoming-label">—</b>
+        </div>
+      </div>
+
+      <div class="timer" aria-hidden="true"><div id="timer-fill"></div></div>
+
+      <div class="serve-row hidden" id="serve-row">
+        <span class="row-label" id="serve-label">Your serve</span>
+        <button class="shot serve" data-serve="flat"><kbd>1</kbd><span class="t">Flat serve</span><span class="d">Big pace, down the T · often faults</span></button>
+        <button class="shot serve" data-serve="slice"><kbd>2</kbd><span class="t">Slice serve</span><span class="d">Swings wide · medium risk</span></button>
+        <button class="shot serve" data-serve="kick"><kbd>3</kbd><span class="t">Kick serve</span><span class="d">Safe and high · little pressure</span></button>
+      </div>
+
+      <div class="shot-row" id="shot-row">
+        <button class="shot" data-shot="forehand" disabled><kbd>1</kbd><span class="t">Forehand</span><span class="d">Attack · highest power</span></button>
+        <button class="shot" data-shot="backhand" disabled><kbd>2</kbd><span class="t">Backhand</span><span class="d">Solid drive · a bit less pace</span></button>
+        <button class="shot" data-shot="slice" disabled><kbd>3</kbd><span class="t">Slice</span><span class="d">Safe and low · resets the rally</span></button>
+        <button class="shot" data-shot="drop" disabled><kbd>4</kbd><span class="t">Drop shot</span><span class="d">Soft winner attempt · risky</span></button>
+      </div>
+
+      <div class="aim-row">
+        <span class="row-label">Aim</span>
+        <div class="seg aim" id="aim">
+          <button data-aim="left"><kbd>←</kbd> Left</button>
+          <button data-aim="center" class="on"><kbd>↑</kbd> Center</button>
+          <button data-aim="right"><kbd>→</kbd> Right</button>
+        </div>
+        <span class="rally" id="rally"></span>
+      </div>
+    </section>
+  </main>
+
+  <script src="game.js"></script>
+</body>
+</html>
