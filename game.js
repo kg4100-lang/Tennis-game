@@ -88,9 +88,12 @@
   };
 
   // ---------- State ----------
-  const mkPlayer = (color, shorts) => ({
-    x: 0, y: 0, tx: 0, ty: 0, v: 4, swing: 0, side: 'fh', phase: 0, moving: 0, color, shorts,
+  const Looks = window.CourtsideLooks;
+  const mkPlayer = (look) => ({
+    x: 0, y: 0, tx: 0, ty: 0, v: 4, swing: 0, side: 'fh', phase: 0, moving: 0, look,
   });
+  const quickCpuLook = () => ({ ...Looks.randomLook(), shirt: '#ef5b4c', shorts: '#7f1d1d' });
+  const QUICK_NAMES = { short: ['You', 'CPU'], call: ['You', 'CPU'] };
 
   const S = {
     mode: 'menu',
@@ -104,8 +107,12 @@
       { x: -2.6, y: L + 3.4 }, { x: 2.6, y: L + 3.4 },
     ].map((j) => ({ ...j, call: null })),
     time: 0,
-    P: mkPlayer('#3b82f6', '#1e3a8a'),
-    A: mkPlayer('#ef5b4c', '#7f1d1d'),
+    P: mkPlayer(Looks.defaultLook()),
+    A: mkPlayer(quickCpuLook()),
+    names: QUICK_NAMES,
+    attr: null,      // your skills in career mode (null in quick matches)
+    onEnd: null,     // career callback when a match finishes
+    title: '',
     ball: { x: 0, y: 0, z: 1, visible: false },
     segs: [], marks: [], timers: [], flash: null,
     score: null,
@@ -373,7 +380,7 @@
   }
 
   function scoreCall(w, ev) {
-    const name = (i) => (i === 0 ? 'You' : 'CPU');
+    const name = (i) => S.names.call[i];
     const sc = S.score;
     if (ev === 'match') return `Game, set and match: ${name(w)}`;
     if (ev === 'set') return `Game and set: ${name(w)}`;
@@ -381,7 +388,7 @@
     if (ev === 'game') {
       const g = sc.games;
       const lead = g[0] === g[1] ? `${g[0]} games all`
-        : g[0] > g[1] ? `You lead ${g[0]}–${g[1]}` : `CPU leads ${g[1]}–${g[0]}`;
+        : g[0] > g[1] ? `${name(0)} ${name(0) === 'You' ? 'lead' : 'leads'} ${g[0]}–${g[1]}` : `${name(1)} leads ${g[1]}–${g[0]}`;
       return `Game ${name(w)}. ${lead}`;
     }
     const [a, b] = sc.points;
@@ -459,6 +466,12 @@
       const row = $(sel);
       row.querySelectorAll('td:not(.srv):not(.name)').forEach((td) => td.remove());
       row.querySelector('.srv').classList.toggle('on', srv === i);
+      const nameCell = row.querySelector('.name');
+      nameCell.innerHTML = '';
+      const sw = document.createElement('span');
+      sw.className = 'swatch';
+      sw.style.background = (i === 0 ? P : A).look.shirt;
+      nameCell.append(sw, S.names.short[i]);
       if (!sc) return;
       sc.sets.forEach((set) => {
         const td = document.createElement('td');
@@ -530,21 +543,59 @@
   }
 
   // ---------- Point flow ----------
-  function startMatch() {
-    const d = DIFFS[S.settings.diff], l = LENGTHS[S.settings.length];
-    S.surf = SURFACES[S.settings.surface];
-    S.ts = d.ts; S.skill = d.skill; S.setGames = l.setGames; S.bestOf = l.bestOf;
+  // Opponent's short name, for commentary.
+  const OPP = () => S.names.short[1];
+  // Your career skill in one area as -0.5 … +0.5 (0 in quick matches).
+  const skillMod = (k) => (S.attr ? (S.attr[k] - 50) / 100 : 0);
+
+  // cfg (career mode): { surface, skill, ts, setGames, bestOf, names, looks, attr, title, onEnd }
+  function startMatch(cfg) {
+    if (cfg) {
+      S.surf = SURFACES[cfg.surface];
+      S.ts = cfg.ts; S.skill = cfg.skill; S.setGames = cfg.setGames; S.bestOf = cfg.bestOf;
+      S.names = cfg.names;
+      P.look = cfg.looks[0];
+      A.look = cfg.looks[1];
+      S.attr = cfg.attr;
+      S.onEnd = cfg.onEnd;
+      S.title = cfg.title || '';
+    } else {
+      const d = DIFFS[S.settings.diff], l = LENGTHS[S.settings.length];
+      S.surf = SURFACES[S.settings.surface];
+      S.ts = d.ts; S.skill = d.skill; S.setGames = l.setGames; S.bestOf = l.bestOf;
+      S.names = QUICK_NAMES;
+      P.look = Looks.defaultLook();
+      A.look = quickCpuLook();
+      S.attr = null;
+      S.onEnd = null;
+      S.title = '';
+    }
+    const surfKey = Object.keys(SURFACES).find((k) => SURFACES[k] === S.surf);
     const tag = $('#surface-tag');
     tag.textContent = `${S.surf.name} · ${S.surf.label}`;
-    tag.className = `surface-tag ${S.settings.surface}`;
+    tag.className = `surface-tag ${surfKey}`;
+    $('#match-title').textContent = S.title;
+    $('#quit-btn').hidden = false;
     umpireSay('Ready… play!', 2);
     S.score = newScore();
     S.stats = newStats();
     S.longest = 0;
     S.server = 0;
     S.timers = []; S.segs = []; S.marks = [];
+    S.cheer = null;
     $('#overlay').classList.add('hidden');
     startPoint();
+  }
+
+  // ---------- Menus ----------
+  function showPanel(id) {
+    S.mode = 'menu';
+    S.timers = []; S.segs = []; S.decision = null;
+    $('#quit-btn').hidden = true;
+    updateButtons();
+    $('#overlay').classList.remove('hidden');
+    $$('#overlay > .panel').forEach((p) => p.classList.toggle('hidden', p.id !== id));
+    $('#overlay').scrollTop = 0;
   }
 
   function startPoint() {
@@ -580,7 +631,7 @@
       say(`${S.serveNum === 1 ? 'Your serve' : 'Second serve'} (${tag}). Pick a serve.`);
     } else {
       S.mode = 'aiServe';
-      say(`CPU to serve${S.serveNum === 2 ? ' (second serve)' : ''}. Get ready to return. (${tag})`);
+      say(`${OPP()} to serve${S.serveNum === 2 ? ' (second serve)' : ''}. Get ready to return. (${tag})`);
       later(950, aiServe);
     }
     updateButtons();
@@ -612,8 +663,8 @@
 
     let faultChance = sp.fault;
     if (srv === 1) faultChance = Math.max(0.03, faultChance - 0.08 * S.skill - (S.serveNum === 2 ? 0.03 : 0));
-    const who = srv === 0 ? 'You' : 'CPU';
-
+    else faultChance *= 1 - 0.6 * skillMod('serve');
+    
     if (Math.random() < faultChance) {
       const r = Math.random();
       const done = () => {
@@ -625,7 +676,7 @@
           later(1100, setupServe);
         } else {
           S.stats[srv].df++;
-          pointTo(1 - srv, `Double fault by ${who === 'You' ? 'you' : 'the CPU'}.`);
+          pointTo(1 - srv, `Double fault by ${srv === 0 ? 'you' : OPP()}.`);
         }
       };
       if (r < 0.45) {
@@ -651,8 +702,9 @@
     const receiver = 1 - srv;
     let pressure = sp.pr + rand(-0.08, 0.08) + S.surf.pace;
     if (srv === 1) pressure += (S.skill - 0.5) * 0.15;
+    else pressure += 0.12 * skillMod('serve');
     pressure = clamp(pressure, 0.05, 0.95);
-    const aceChance = sp.ace * S.surf.ace * (srv === 1 ? 0.4 + S.skill * 0.6 : 1);
+    const aceChance = sp.ace * S.surf.ace * (srv === 1 ? 0.4 + S.skill * 0.6 : 1 + skillMod('serve'));
     const unreachable = Math.random() < aceChance;
     const contact = {
       x: clamp(bx + (bx - from.x) * 0.25, -6, 6),
@@ -663,9 +715,9 @@
       from, bounce: { x: bx, y: by }, contact, total,
       peak1: sp.peak, peak2: (kind === 'kick' ? 1.0 : 0.6) * S.surf.bounce,
       inc: { pressure, kind: 'serve' }, unreachable, kind: 'serve',
-      winMsg: srv === 0 ? `Ace! Your ${sp.name} was untouchable.` : `Ace from the CPU.`,
+      winMsg: srv === 0 ? `Ace! Your ${sp.name} was untouchable.` : `Ace from ${OPP()}.`,
     });
-    say(srv === 0 ? `You hit a ${sp.name}…` : `CPU serves: ${sp.name}. Pick your return!`);
+    say(srv === 0 ? `You hit a ${sp.name}…` : `${OPP()} serves: ${sp.name}. Pick your return!`);
   }
 
   // Send the ball toward the receiver (0 = you, 1 = CPU).
@@ -683,7 +735,7 @@
       const finish = () => {
         S.stats[1 - r].winners++;
         if (o.kind === 'serve') S.stats[1 - r].aces++;
-        pointTo(1 - r, o.winMsg || (r === 1 ? 'Clean winner!' : 'CPU hits a winner past you.'), true);
+        pointTo(1 - r, o.winMsg || (r === 1 ? 'Clean winner!' : `${OPP()} hits a winner past you.`), true);
       };
       addSeg(o.from, { ...o.bounce, z: 0 }, d1, o.peak1, () => {
         mark(o.bounce);
@@ -792,6 +844,15 @@
     }
     if (inc.kind === 'serve' && kind === 'drive') err += 0.03;
 
+    // Career skills (no effect in quick matches)
+    if (kind === 'drive') pr += 0.15 * skillMod('power');
+    if (kind === 'slice') err -= 0.03 * skillMod('touch');
+    if (kind === 'drop') {
+      err -= 0.1 * skillMod('touch');
+      dropWin = clamp(dropWin + 0.15 * skillMod('touch'), 0.02, 0.7);
+    }
+    err *= 1 - 0.6 * skillMod('control');
+
     // Aim: lines add pressure; hitting away from the CPU (open court) adds more.
     let aimX;
     if (S.aim === 'center') aimX = rand(-1.2, 1.2);
@@ -825,7 +886,7 @@
   function errorText(who, shot, type) {
     const n = { forehand: 'forehand', backhand: 'backhand', slice: 'slice', drop: 'drop shot', drive: 'drive' }[shot] || 'shot';
     const where = type === 'net' ? 'into the net' : type === 'long' ? 'long' : 'wide';
-    return who === 0 ? `Your ${n} goes ${where}.` : `CPU ${n} goes ${where}. Point to you!`;
+    return who === 0 ? `Your ${n} goes ${where}.` : `${OPP()}'s ${n} goes ${where}. Point to you!`;
   }
 
   // Ball misses: net, long or wide.
@@ -897,8 +958,8 @@
     const incPressure = kind === 'drop' ? 0.5 : pr;
     const names = { forehand: 'forehand', backhand: 'backhand', slice: 'slice', drop: 'drop shot' };
     const winMsg = hitter === 0
-      ? (kind === 'drop' ? 'Drop shot winner! The CPU couldn\'t get there.' : `${cap(names[shotName] || 'shot')} winner!`)
-      : (kind === 'drop' ? 'CPU drop shot winner. Couldn\'t get there.' : 'CPU rips a winner past you.');
+      ? (kind === 'drop' ? `Drop shot winner! ${OPP()} couldn't get there.` : `${cap(names[shotName] || 'shot')} winner!`)
+      : (kind === 'drop' ? `${OPP()} drop shot winner. Couldn't get there.` : `${OPP()} rips a winner past you.`);
 
     deliver(r, {
       from, bounce: { x: bx, y: by }, contact, total, peak1, peak2,
@@ -922,8 +983,8 @@
       S.stats[1].errors++;
       errorFlight(1, kindGuess, (type) => {
         const msg = inc.kind === 'serve'
-          ? 'The CPU can\'t return your serve!'
-          : inc.pressure > 0.6 ? `Forced error. The CPU's reply goes ${type === 'net' ? 'into the net' : type}!`
+          ? `${OPP()} can't return your serve!`
+          : inc.pressure > 0.6 ? `Forced error. ${OPP()}'s reply goes ${type === 'net' ? 'into the net' : type}!`
           : errorText(1, 'shot', type);
         pointTo(0, msg);
       });
@@ -967,7 +1028,7 @@
     moveTo(A, A.x * 0.35, inc.kind === 'drop' ? HALF + 4 : L + 0.6, 0.9 * S.ts);
 
     const dropWin = kind === 'drop' ? 0.12 + 0.2 * sk : 0;
-    if (kind === 'drop') say('CPU tries a drop shot!');
+    if (kind === 'drop') say(`${OPP()} tries a drop shot!`);
     shoot(1, kind, pr, aimX, dropWin, kind);
   }
 
@@ -997,13 +1058,13 @@
     later(350, () => umpireSay(scoreCall(w, ev), ev ? 2.8 : 2.2));
     crowdReact(w, big, ev);
     let suffix = '';
-    if (ev === 'game') suffix = w === 0 ? ' <b>Game, you.</b>' : ' <b>Game, CPU.</b>';
+    if (ev === 'game') suffix = w === 0 ? ' <b>Game, you.</b>' : ` <b>Game, ${OPP()}.</b>`;
     else if (ev === 'tiebreak') suffix = ` <b>Game. ${S.setGames}-all: tiebreak!</b>`;
-    else if (ev === 'set') suffix = w === 0 ? ' <b>Set to you!</b>' : ' <b>Set to the CPU.</b>';
-    else if (ev === 'match') suffix = w === 0 ? ' <b>Game, set and match. You win!</b>' : ' <b>Game, set and match to the CPU.</b>';
+    else if (ev === 'set') suffix = w === 0 ? ' <b>Set to you!</b>' : ` <b>Set to ${OPP()}.</b>`;
+    else if (ev === 'match') suffix = w === 0 ? ' <b>Game, set and match. You win!</b>' : ` <b>Game, set and match to ${OPP()}.</b>`;
     else if (!S.score.tiebreak) {
       const [a, b] = S.score.points;
-      if (a >= 3 && b >= 3) suffix = a === b ? ' Deuce.' : (a > b ? ' Advantage you.' : ' Advantage CPU.');
+      if (a >= 3 && b >= 3) suffix = a === b ? ' Deuce.' : (a > b ? ' Advantage you.' : ` Advantage ${OPP()}.`);
     }
     say(msg + suffix);
     renderScore();
@@ -1015,30 +1076,64 @@
     }
   }
 
-  function endMatch() {
-    renderScore();
-    const won = S.score.setsWon[0] > S.score.setsWon[1];
-    const setLine = S.score.sets.map((s) => `${s[0]}–${s[1]}`).join(', ');
+  function statsTable(names) {
     const st = S.stats;
     const row = (label, k) => `<tr><td>${label}</td><td>${st[0][k]}</td><td>${st[1][k]}</td></tr>`;
-    $('#overlay').innerHTML = `
-      <div class="panel">
-        <h2>${won ? '🏆 You win!' : 'The CPU wins this one'}</h2>
-        <p class="lead">Final score: ${setLine}. Longest rally: ${S.longest} shots.</p>
-        <table class="stats">
-          <thead><tr><th></th><th>You</th><th>CPU</th></tr></thead>
-          <tbody>
-            ${row('Points won', 'points')}
-            ${row('Winners (incl. aces)', 'winners')}
-            ${row('Aces', 'aces')}
-            ${row('Errors', 'errors')}
-            ${row('Double faults', 'df')}
-          </tbody>
-        </table>
+    return `
+      <table class="stats">
+        <thead><tr><th></th><th>${esc(names[0])}</th><th>${esc(names[1])}</th></tr></thead>
+        <tbody>
+          ${row('Points won', 'points')}
+          ${row('Winners (incl. aces)', 'winners')}
+          ${row('Aces', 'aces')}
+          ${row('Errors', 'errors')}
+          ${row('Double faults', 'df')}
+        </tbody>
+      </table>`;
+  }
+  const esc = (t) => String(t).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+
+  function endMatch(retired = false) {
+    renderScore();
+    const won = !retired && S.score.setsWon[0] > S.score.setsWon[1];
+    const setLine = S.score.sets.map((s) => `${s[0]}–${s[1]}`).join(', ') || '—';
+    if (S.onEnd) {
+      const cb = S.onEnd;
+      S.onEnd = null;
+      cb({
+        won, retired, setLine, longest: S.longest,
+        stats: S.stats.map((x) => ({ ...x })),
+        statsHtml: statsTable(S.names.short),
+      });
+      return;
+    }
+    const res = $('#result-panel');
+    res.innerHTML = `
+      <h2>${retired ? 'Match abandoned' : won ? '🏆 You win!' : 'The CPU wins this one'}</h2>
+      <p class="lead">Final score: ${setLine}. Longest rally: ${S.longest} shots.</p>
+      ${statsTable(['You', 'CPU'])}
+      <div class="btn-row">
         <button class="primary" id="again-btn">Play again</button>
+        <button class="ghost" id="home-btn-2">Main menu</button>
       </div>`;
-    $('#overlay').classList.remove('hidden');
-    $('#again-btn').addEventListener('click', () => location.reload());
+    showPanel('result-panel');
+    $('#again-btn').addEventListener('click', () => showPanel('quick-panel'));
+    $('#home-btn-2').addEventListener('click', () => showPanel('home-panel'));
+  }
+
+  // Quit the current match (counts as a retirement in career mode).
+  let quitArmed = -10;
+  function quitMatch() {
+    if (S.mode === 'menu') return;
+    if (S.time - quitArmed > 2.5) {
+      quitArmed = S.time;
+      $('#quit-btn').textContent = 'Click again to quit';
+      later(2500, () => { $('#quit-btn').textContent = 'Quit match'; });
+      return;
+    }
+    $('#quit-btn').textContent = 'Quit match';
+    S.timers = []; S.segs = []; S.decision = null;
+    endMatch(true);
   }
 
   // ---------- Update ----------
@@ -1244,8 +1339,9 @@
     const headY = p.y - 1.66 * s;
     const stride = Math.sin(e.phase) * 0.18 * s * e.moving;
 
+    const lk = e.look;
     // legs
-    ctx.strokeStyle = '#e9c7a6';
+    ctx.strokeStyle = lk.skin;
     ctx.lineCap = 'round';
     ctx.lineWidth = Math.max(2, 0.11 * s);
     ctx.beginPath();
@@ -1258,10 +1354,10 @@
       ctx.beginPath(); ctx.ellipse(p.x + dx, p.y - 0.03 * s, 0.07 * s, 0.035 * s, 0, 0, Math.PI * 2); ctx.fill();
     });
     // shorts
-    ctx.fillStyle = e.shorts;
+    ctx.fillStyle = lk.shorts;
     roundRect(p.x - 0.2 * s, hipY - 0.1 * s, 0.4 * s, 0.26 * s, 0.05 * s);
     // torso
-    ctx.fillStyle = e.color;
+    ctx.fillStyle = lk.shirt;
     roundRect(p.x - 0.22 * s, shY, 0.44 * s, hipY - shY, 0.08 * s);
 
     // racket arm: player has their back to camera (forehand = screen right),
@@ -1275,11 +1371,19 @@
     else ang = sgn * (0.9 + Math.sin(S.time * 2) * 0.05);
     const len = 0.68 * s;
     const tip = { x: hand.x + Math.sin(ang) * len, y: hand.y - Math.cos(ang) * len };
-    ctx.strokeStyle = '#e9c7a6';
+    ctx.strokeStyle = lk.skin;
     ctx.lineWidth = Math.max(2, 0.09 * s);
     ctx.beginPath(); ctx.moveTo(sh.x, sh.y); ctx.lineTo(hand.x, hand.y); ctx.stroke();
     // other arm
-    ctx.beginPath(); ctx.moveTo(p.x - sgn * 0.2 * s, shY + 0.06 * s); ctx.lineTo(p.x - sgn * 0.28 * s, shY + 0.45 * s); ctx.stroke();
+    const offHand = { x: p.x - sgn * 0.28 * s, y: shY + 0.45 * s };
+    ctx.beginPath(); ctx.moveTo(p.x - sgn * 0.2 * s, shY + 0.06 * s); ctx.lineTo(offHand.x, offHand.y); ctx.stroke();
+    // wristbands
+    if (lk.wrist !== 'none') {
+      ctx.fillStyle = lk.wristColor;
+      const wb = (h) => ctx.fillRect(h.x - 0.06 * s, h.y - 0.1 * s, 0.12 * s, 0.08 * s);
+      wb(hand);
+      if (lk.wrist === 'both') wb(offHand);
+    }
     // racket
     ctx.strokeStyle = '#222';
     ctx.lineWidth = Math.max(1.5, 0.04 * s);
@@ -1292,22 +1396,14 @@
     ctx.ellipse(0, 0, 0.13 * s, len * 0.3, 0, 0, Math.PI * 2);
     ctx.fillStyle = 'rgba(255,255,255,.25)';
     ctx.fill();
-    ctx.strokeStyle = isAI ? '#facc15' : '#111827';
+    ctx.strokeStyle = lk.racket;
     ctx.lineWidth = Math.max(1.5, 0.035 * s);
     ctx.stroke();
     ctx.restore();
 
-    // head
-    ctx.fillStyle = '#e9c7a6';
-    ctx.beginPath(); ctx.arc(p.x, headY, 0.13 * s, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = isAI ? '#3b2416' : '#1f1f1f';
-    ctx.beginPath();
-    if (isAI) ctx.arc(p.x, headY - 0.03 * s, 0.135 * s, Math.PI, 0); // hair on top, face visible
-    else ctx.arc(p.x, headY, 0.135 * s, 0, Math.PI * 2); // back of head
-    ctx.fill();
-    // headband
-    ctx.fillStyle = e.color;
-    ctx.fillRect(p.x - 0.135 * s, headY - 0.05 * s, 0.27 * s, 0.04 * s);
+    // head: you are seen from behind, the opponent faces the camera
+    if (isAI) Looks.drawHeadFrontSmall(ctx, lk, p.x, headY, 0.13 * s);
+    else Looks.drawHeadBack(ctx, lk, p.x, headY, 0.13 * s);
   }
 
   function roundRect(x, y, w, h, r) {
@@ -1496,9 +1592,10 @@
     ctx.font = '700 11px system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.fillStyle = 'rgba(0,0,0,.45)';
-    roundRect(p.x - 16, p.y - 12, 32, 15, 4);
+    const tw = ctx.measureText(OPP()).width + 12;
+    roundRect(p.x - tw / 2, p.y - 12, tw, 15, 4);
     ctx.fillStyle = '#fff';
-    ctx.fillText('CPU', p.x, p.y);
+    ctx.fillText(OPP(), p.x, p.y);
   }
 
   function draw() {
@@ -1537,7 +1634,7 @@
   }));
   $$('#aim button').forEach((b) => b.addEventListener('click', () => setAim(b.dataset.aim)));
 
-  $$('.overlay .seg').forEach((seg) => {
+  $$('#quick-panel .seg').forEach((seg) => {
     seg.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
       seg.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
       S.settings[seg.dataset.name] = b.dataset.value;
@@ -1580,9 +1677,33 @@
     if (Sound.enabled) Sound.ensure(); // browsers only allow audio after a click
     startMatch();
   });
+  $('#quick-btn').addEventListener('click', () => showPanel('quick-panel'));
+  $('#career-btn').addEventListener('click', () => {
+    if (Sound.enabled) Sound.ensure();
+    window.CourtsideCareer.open();
+  });
+  $$('[data-home]').forEach((b) => b.addEventListener('click', () => showPanel('home-panel')));
+  $('#quit-btn').addEventListener('click', quitMatch);
+
+  // What career mode needs from the match engine.
+  window.Courtside = {
+    start(cfg) {
+      if (Sound.enabled) Sound.ensure();
+      startMatch(cfg);
+    },
+    showPanel,
+    surfaces: SURFACES,
+    // Average seconds to choose a rally shot, for a given time scale and surface.
+    decisionTime: (ts, surface) => 1.5 * ts * (0.7 * SURFACES[surface].air + 0.3 * SURFACES[surface].after),
+    setIdleLooks(you, opp) { P.look = you; A.look = opp; },
+  };
 
   window.addEventListener('keydown', (e) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
+    // don't steal keys while typing (e.g. your player's name)
+    const tag = e.target && e.target.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (S.mode === 'menu') return;
     const k = e.key;
     if (k === 'ArrowLeft') { setAim('left'); e.preventDefault(); return; }
     if (k === 'ArrowRight') { setAim('right'); e.preventDefault(); return; }

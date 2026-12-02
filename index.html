@@ -8,11 +8,14 @@
 </head>
 <body>
   <header class="topbar">
-    <div class="brand"><span class="ball-icon"></span>Courtside <span class="surface-tag" id="surface-tag"></span></div>
+    <div class="brand-wrap">
+      <div class="brand"><span class="ball-icon"></span>Courtside <span class="surface-tag" id="surface-tag"></span></div>
+      <div class="match-title" id="match-title"></div>
+    </div>
     <table class="scoreboard" id="scoreboard" aria-label="Score">
       <tbody>
-        <tr id="row-player"><td class="srv"></td><td class="name"><span class="swatch you"></span>You</td></tr>
-        <tr id="row-ai"><td class="srv"></td><td class="name"><span class="swatch cpu"></span>CPU</td></tr>
+        <tr id="row-player"><td class="srv"></td><td class="name"></td></tr>
+        <tr id="row-ai"><td class="srv"></td><td class="name"></td></tr>
       </tbody>
     </table>
   </header>
@@ -22,9 +25,26 @@
       <canvas id="court" width="900" height="580"></canvas>
 
       <div class="overlay" id="overlay">
-        <div class="panel">
+        <div class="panel" id="home-panel">
           <h1>Courtside</h1>
-          <p class="lead">You're on court against the computer. The game runs your footwork. You pick the shot before the ball gets to you.</p>
+          <p class="lead">You pick every shot before the ball reaches you. The game handles your footwork.</p>
+          <div class="mode-grid">
+            <button class="mode-card" id="quick-btn">
+              <span class="mode-title">Quick match</span>
+              <span class="mode-desc">One match against the CPU. Pick the court, difficulty and length.</span>
+            </button>
+            <button class="mode-card career" id="career-btn">
+              <span class="mode-title">Career mode</span>
+              <span class="mode-desc" id="career-btn-desc">Create your own player and climb the pro rankings, one tournament at a time.</span>
+            </button>
+          </div>
+          <p class="keys">Keys: <kbd>1</kbd> Forehand · <kbd>2</kbd> Backhand · <kbd>3</kbd> Slice · <kbd>4</kbd> Drop · <kbd>←</kbd><kbd>↑</kbd><kbd>→</kbd> Aim</p>
+        </div>
+
+        <div class="panel hidden" id="quick-panel">
+          <button class="back-link" data-home>← Main menu</button>
+          <h2>Quick match</h2>
+          <p class="lead">You against the computer.</p>
 
           <div class="opt-group">
             <span class="opt-label">Difficulty</span>
@@ -67,10 +87,11 @@
             <li><b>Choose early</b>. The sooner you commit, the better your preparation and the cleaner the shot.</li>
             <li><b>Aim</b>: left, center or right. Hitting toward the open court adds pressure, and aiming at the lines adds risk.</li>
           </ul>
-          <p class="keys">Keys: <kbd>1</kbd> Forehand · <kbd>2</kbd> Backhand · <kbd>3</kbd> Slice · <kbd>4</kbd> Drop · <kbd>←</kbd><kbd>↑</kbd><kbd>→</kbd> Aim</p>
-
           <button class="primary" id="start-btn">Start match</button>
         </div>
+
+        <div class="panel hidden" id="result-panel"></div>
+        <div class="panel wide hidden" id="career-panel"></div>
       </div>
     </div>
 
@@ -109,10 +130,13 @@
         </div>
         <span class="rally" id="rally"></span>
         <button class="sound-toggle" id="sound-toggle" aria-pressed="true">Crowd sound: On</button>
+        <button class="sound-toggle quit" id="quit-btn" hidden>Quit match</button>
       </div>
     </section>
   </main>
 
+  <script src="looks.js"></script>
   <script src="game.js"></script>
+  <script src="career.js"></script>
 </body>
 </html>
