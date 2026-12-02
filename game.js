@@ -48,27 +48,34 @@
   };
 
   // Court surfaces: look + how the ball behaves.
-  //  speed  – multiplies flight time (higher = slower court, more time to decide)
+  // Real courts differ mostly in what happens at the bounce. Clay grips the
+  // ball, so it loses a lot of speed and sits up. Grass is slick, so the ball
+  // skids through low and keeps its pace. Hard courts sit in between. The
+  // ball's time in the air changes a little (heavier, fluffed-up balls on
+  // clay), but after the bounce it changes a lot.
+  //  air    – multiplies flight time from the hit to the bounce
+  //  after  – multiplies flight time from the bounce to the hitter
   //  bounce – multiplies bounce height
   //  pace   – pressure added to drives and serves
   //  slice / drop – pressure / winner chance added to those shots
   //  ace    – multiplies ace chance
+  //  label  – court pace name shown on the menu
   const SURFACES = {
     hard: {
-      name: 'Hard court', speed: 1.0, bounce: 1.0, pace: 0, slice: 0, drop: 0, ace: 1,
-      desc: 'Medium pace with a true, predictable bounce. No style is favoured.',
+      name: 'Hard court', label: 'Medium pace', air: 1.0, after: 1.0, bounce: 1.0, pace: 0, slice: 0, drop: 0, ace: 1,
+      desc: 'True, predictable bounce in the middle of the speed range. No style is favoured.',
       surround: '#2b6a5c', runoff: '#337a6a', outer: '#2f5f9e', inner: '#3168ad', wall: '#123a5a',
       mark: [20, 30, 45], markLife: 2.5,
     },
     clay: {
-      name: 'Clay court', speed: 1.17, bounce: 1.35, pace: -0.06, slice: -0.03, drop: 0.09, ace: 0.55,
-      desc: 'Slow with a high bounce. Long rallies, fewer aces, and drop shots work well. Ball marks stay on the court.',
+      name: 'Clay court', label: 'Slow', air: 1.08, after: 1.95, bounce: 1.4, pace: -0.08, slice: -0.04, drop: 0.09, ace: 0.45,
+      desc: 'The ball grips, slows right down and kicks up high. Long rallies, few aces, and drop shots work well. Ball marks stay on the court.',
       surround: '#7e4426', runoff: '#b2603b', outer: '#b2603b', inner: '#bb6741', wall: '#1f4d33',
       mark: [110, 50, 25], markLife: 7,
     },
     grass: {
-      name: 'Grass court', speed: 0.82, bounce: 0.65, pace: 0.05, slice: 0.09, drop: 0.02, ace: 1.6,
-      desc: 'Fast with a low bounce. Big serves and low slices are deadly, and you get less time to decide.',
+      name: 'Grass court', label: 'Fast', air: 0.94, after: 0.45, bounce: 0.6, pace: 0.07, slice: 0.09, drop: 0.02, ace: 1.8,
+      desc: 'The ball skids through low and fast. Big serves and low slices are deadly, and rallies are short.',
       surround: '#2c5e2f', runoff: '#4a8a3b', outer: '#4a8a3b', inner: '#4a8a3b', wall: '#1d3b2a',
       stripe: '#58993f', mark: [35, 70, 25], markLife: 3,
     },
@@ -526,9 +533,9 @@
   function startMatch() {
     const d = DIFFS[S.settings.diff], l = LENGTHS[S.settings.length];
     S.surf = SURFACES[S.settings.surface];
-    S.ts = d.ts * S.surf.speed; S.skill = d.skill; S.setGames = l.setGames; S.bestOf = l.bestOf;
+    S.ts = d.ts; S.skill = d.skill; S.setGames = l.setGames; S.bestOf = l.bestOf;
     const tag = $('#surface-tag');
-    tag.textContent = S.surf.name;
+    tag.textContent = `${S.surf.name} · ${S.surf.label}`;
     tag.className = `surface-tag ${S.settings.surface}`;
     umpireSay('Ready… play!', 2);
     S.score = newScore();
@@ -666,8 +673,11 @@
     const recv = r === 0 ? P : A;
     const dir = r === 0 ? -1 : 1; // direction of travel in y
     S.segs = [];
-    const d1 = o.total * (o.kind === 'drop' ? 0.78 : 0.7);
-    const d2 = o.total - d1;
+    // Split the flight at the bounce and apply the surface to each part.
+    const airFrac = o.kind === 'drop' ? 0.78 : 0.7;
+    const d1 = o.total * airFrac * S.surf.air;
+    const d2 = o.total * (1 - airFrac) * S.surf.after;
+    o.total = d1 + d2; // this is the time you get to choose your shot
 
     if (o.unreachable) {
       const finish = () => {
@@ -1531,14 +1541,20 @@
     seg.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
       seg.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
       S.settings[seg.dataset.name] = b.dataset.value;
-      if (seg.dataset.name === 'surface') previewSurface();
+      if (seg.dataset.name === 'surface' || seg.dataset.name === 'diff') previewSurface();
       if (seg.dataset.name === 'sound') setSound(b.dataset.value === 'on');
     }));
   });
   // Show the chosen surface behind the menu straight away.
   function previewSurface() {
     S.surf = SURFACES[S.settings.surface];
-    $('#surface-desc').textContent = S.surf.desc;
+    const sf = S.surf, ts = DIFFS[S.settings.diff].ts;
+    // Average time to decide on a rally ball (calibrated against simulated
+    // matches, which mix drives, slices and drop shots).
+    const secs = 1.5 * ts * (0.7 * sf.air + 0.3 * sf.after);
+    const diffName = S.settings.diff[0].toUpperCase() + S.settings.diff.slice(1);
+    $('#surface-desc').innerHTML =
+      `<b>${sf.label}</b>: about <b>${secs.toFixed(1)}s</b> to choose each shot on ${diffName}. ${sf.desc}`;
   }
   previewSurface();
 

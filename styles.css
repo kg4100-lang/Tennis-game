@@ -164,6 +164,7 @@ canvas#court {
   font-size: 13px;
   min-height: 1.45em;
 }
+.surface-desc b { color: var(--text); }
 .surface-tag {
   font-size: 12px;
   font-weight: 700;
