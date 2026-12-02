@@ -412,3 +412,19 @@ canvas#court {
   .cr-row .opt-label { width: 100%; }
   .cr-hint { margin-left: 0; }
 }
+
+/* ---------- Real calendar: category colours ---------- */
+.tier-tag.gs { background: #7c5a12; color: #fde68a; }
+.tier-tag.m1000 { background: #4c1d95; color: #ddd6fe; }
+.tier-tag.atp500 { background: #1e40af; color: #dbeafe; }
+.tier-tag.atp250 { background: #155e75; color: #cffafe; }
+.tier-tag.challenger { background: #374151; color: #e5e7eb; }
+.tier-tag.finals { background: #0f766e; color: #ccfbf1; }
+.tier-tag.olympics { background: #b45309; color: #fff7ed; }
+.ev-card.gs { border-color: #a16207; box-shadow: inset 3px 0 0 #eab308; }
+.ev-card.m1000 { box-shadow: inset 3px 0 0 #8b5cf6; }
+.ev-card.finals { box-shadow: inset 3px 0 0 #14b8a6; }
+.ev-card.olympics { border-color: #b45309; box-shadow: inset 3px 0 0 #f59e0b; }
+.city { font-size: 12.5px; align-self: center; }
+.bracket li.muted-li { background: none; border-color: transparent; }
+.upcoming .tier-tag { font-size: 10.5px; padding: 1px 6px; margin-left: 4px; }

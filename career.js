@@ -1,11 +1,14 @@
-// Career mode: create a player, enter tournaments, climb the rankings.
-// Progress is saved in this browser (localStorage).
+// Career mode: create a player and play through a real-world style ATP
+// season: Grand Slams, Masters 1000s, ATP 500s and 250s, Challengers, the
+// ATP Finals for the top 8 and the Olympics every four years.
+// Opponents are fictional players. Progress is saved in this browser.
 window.CourtsideCareer = (() => {
   'use strict';
 
   const Looks = window.CourtsideLooks;
   const Game = window.Courtside;
   const KEY = 'courtside-career-v1';
+  const FIRST_YEAR = 2027;
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -13,7 +16,7 @@ window.CourtsideCareer = (() => {
   const money = (n) => '$' + Math.round(n).toLocaleString('en-US');
   const panel = () => $('#career-panel');
 
-  // ---------- World data (all fictional) ----------
+  // ---------- Fictional rivals ----------
   const FIRST = ['Alex', 'Mateo', 'Luca', 'Noah', 'Kai', 'Ilya', 'Tomas', 'Andre', 'Felix', 'Hugo', 'Jonas', 'Emil', 'Sami',
     'Diego', 'Marco', 'Leon', 'Oskar', 'Theo', 'Arjun', 'Kenji', 'Yusuf', 'Nikolai', 'Pablo', 'Ravi', 'Sven', 'Bruno',
     'Callum', 'Dario', 'Elias', 'Farid', 'Gabriel', 'Henrik', 'Ivan', 'Jasper', 'Kofi', 'Lars', 'Milan', 'Nico', 'Omar',
@@ -23,32 +26,66 @@ window.CourtsideCareer = (() => {
     'Oliveira', 'Rossi', 'Schneider', 'Takahashi', 'Valdez', 'Weber', 'Yilmaz', 'Zielinski', 'Almeida', 'Bakker', 'Costa',
     'Dumont', 'Eriksen', 'Fischer', 'Gallo', 'Horvat', 'Iversen', 'Jansen', 'Kimura', 'Lopez', 'Moretti', 'Nilsson',
     'Ortega', 'Pavlov', 'Quiroga', 'Reyes', 'Silva', 'Toth', 'Ueda', 'Vidal', 'Wolff', 'Achterberg', 'Brennan', 'Cruz'];
-  const CITIES = ['Porto Vela', 'Kingsbridge', 'Alder Bay', 'San Corvo', 'Northhaven', 'Bellmont', 'Eastvale', 'Riverton',
-    'Calder', 'Westmoor', 'Pinecrest', 'Saltmarsh'];
 
+  // ---------- Event categories (real ATP points; prize money roughly real) ----------
+  // pts / cash are indexed by matches won in the event (last entry = champion).
   const TIERS = {
-    challenger: { name: 'Challenger', rounds: 3, pts: [3, 8, 18, 40], cash: [600, 1200, 2400, 4500], minRank: Infinity, field: [110, 300] },
-    t250: { name: 'Tour 250', rounds: 4, pts: [10, 25, 50, 100, 250], cash: [5000, 9000, 16000, 30000, 60000], minRank: 150, field: [30, 160] },
-    t500: { name: 'Tour 500', rounds: 4, pts: [20, 45, 90, 180, 500], cash: [9000, 16000, 30000, 60000, 120000], minRank: 80, field: [12, 90] },
-    masters: { name: 'Masters', rounds: 5, pts: [10, 45, 90, 180, 360, 1000], cash: [12000, 25000, 45000, 90000, 180000, 400000], minRank: 50, field: [1, 60] },
-    major: { name: 'Major', rounds: 5, pts: [10, 70, 180, 360, 720, 2000], cash: [40000, 70000, 120000, 250000, 500000, 1500000], minRank: 100, field: [1, 110], bestOf: 3 },
+    challenger: { label: 'Challenger 125', rounds: 4, pts: [8, 16, 35, 64, 125], cash: [2000, 4000, 7500, 13000, 23000], field: [90, 420], minRank: Infinity },
+    atp250: { label: 'ATP 250', rounds: 5, pts: [0, 25, 50, 100, 165, 250], cash: [6000, 12000, 22000, 42000, 85000, 160000], field: [20, 140], minRank: 150 },
+    atp500: { label: 'ATP 500', rounds: 5, pts: [0, 50, 100, 200, 330, 500], cash: [12000, 25000, 50000, 100000, 200000, 420000], field: [6, 75], minRank: 75 },
+    m1000: { label: 'Masters 1000', rounds: 6, pts: [10, 50, 100, 200, 400, 650, 1000], cash: [25000, 45000, 80000, 150000, 280000, 520000, 1000000], field: [1, 96], minRank: 70 },
+    gs: { label: 'Grand Slam', rounds: 7, pts: [10, 50, 100, 200, 400, 800, 1300, 2000], cash: [100000, 150000, 230000, 350000, 550000, 1000000, 1800000, 3500000], field: [1, 128], minRank: 120, slam: true },
+    finals: { label: 'ATP Finals', kind: 'finals', minRank: 8, field: [1, 8] },
+    olympics: { label: 'Olympics', kind: 'olympics', rounds: 6, field: [1, 70], minRank: 70 },
   };
+  // ATP Finals: 200 points per round-robin win, 400 for the semifinal, 500 for the final.
+  const FINALS = { rrPts: 200, sfPts: 400, fPts: 500, entryCash: 330000, rrCash: 400000, sfCash: 1200000, fCash: 2500000 };
 
-  // One season: a tour event each week (plus a Challenger every week).
-  const SEASON = [
-    { name: 'Harbour City Open', tier: 't250', surface: 'hard' },
-    { name: 'Southern Cross Championships', tier: 'major', surface: 'hard' },
-    { name: 'Desert Springs Masters', tier: 'masters', surface: 'hard' },
-    { name: 'Bayview Open', tier: 't500', surface: 'hard' },
-    { name: 'Red Valley Open', tier: 't250', surface: 'clay' },
-    { name: 'Terracotta Masters', tier: 'masters', surface: 'clay' },
-    { name: 'Terre Rouge Championships', tier: 'major', surface: 'clay' },
-    { name: 'Meadowbank Grass Open', tier: 't250', surface: 'grass' },
-    { name: 'Crown Lawn Championships', tier: 'major', surface: 'grass' },
-    { name: 'Lakeside Open', tier: 't500', surface: 'hard' },
-    { name: 'Northern Lights Masters', tier: 'masters', surface: 'hard' },
-    { name: 'Metropolitan Championships', tier: 'major', surface: 'hard' },
+  // ---------- The season, week by week ----------
+  // [name, category, surface, city]
+  const CAL = [
+    { m: 'January', ev: [['Brisbane International', 'atp250', 'hard', 'Brisbane'], ['Hong Kong Open', 'atp250', 'hard', 'Hong Kong']] },
+    { m: 'January', ev: [['Adelaide International', 'atp250', 'hard', 'Adelaide'], ['Auckland Open', 'atp250', 'hard', 'Auckland']] },
+    { m: 'January', ev: [['Australian Open', 'gs', 'hard', 'Melbourne']] },
+    { m: 'February', ev: [['Open Sud de France', 'atp250', 'hard', 'Montpellier'], ['Córdoba Open', 'atp250', 'clay', 'Córdoba']] },
+    { m: 'February', ev: [['Rotterdam Open', 'atp500', 'hard', 'Rotterdam'], ['Dallas Open', 'atp500', 'hard', 'Dallas'], ['Argentina Open', 'atp250', 'clay', 'Buenos Aires']] },
+    { m: 'February', ev: [['Qatar Open', 'atp500', 'hard', 'Doha'], ['Rio Open', 'atp500', 'clay', 'Rio de Janeiro'], ['Delray Beach Open', 'atp250', 'hard', 'Delray Beach']] },
+    { m: 'February', ev: [['Dubai Tennis Championships', 'atp500', 'hard', 'Dubai'], ['Mexican Open', 'atp500', 'hard', 'Acapulco'], ['Chile Open', 'atp250', 'clay', 'Santiago']] },
+    { m: 'March', ev: [['Indian Wells Masters', 'm1000', 'hard', 'Indian Wells']] },
+    { m: 'March', ev: [['Miami Open', 'm1000', 'hard', 'Miami']] },
+    { m: 'April', ev: [["U.S. Men's Clay Court Championship", 'atp250', 'clay', 'Houston'], ['Grand Prix Hassan II', 'atp250', 'clay', 'Marrakech'], ['Țiriac Open', 'atp250', 'clay', 'Bucharest']] },
+    { m: 'April', ev: [['Monte-Carlo Masters', 'm1000', 'clay', 'Monte Carlo']] },
+    { m: 'April', ev: [['Barcelona Open', 'atp500', 'clay', 'Barcelona'], ['BMW Open', 'atp500', 'clay', 'Munich']] },
+    { m: 'April', ev: [['Madrid Open', 'm1000', 'clay', 'Madrid']] },
+    { m: 'May', ev: [['Italian Open', 'm1000', 'clay', 'Rome']] },
+    { m: 'May', ev: [['Hamburg Open', 'atp500', 'clay', 'Hamburg'], ['Geneva Open', 'atp250', 'clay', 'Geneva']] },
+    { m: 'May', ev: [['Roland Garros', 'gs', 'clay', 'Paris']] },
+    { m: 'June', ev: [['Stuttgart Open', 'atp250', 'grass', 'Stuttgart'], ['Libéma Open', 'atp250', 'grass', "'s-Hertogenbosch"]] },
+    { m: 'June', ev: [['Halle Open', 'atp500', 'grass', 'Halle'], ["Queen's Club Championships", 'atp500', 'grass', 'London']] },
+    { m: 'June', ev: [['Mallorca Championships', 'atp250', 'grass', 'Mallorca'], ['Eastbourne International', 'atp250', 'grass', 'Eastbourne']] },
+    { m: 'July', ev: [['Wimbledon', 'gs', 'grass', 'London']] },
+    { m: 'July', ev: [['Swedish Open', 'atp250', 'clay', 'Båstad'], ['Swiss Open Gstaad', 'atp250', 'clay', 'Gstaad'], ['Hall of Fame Open', 'atp250', 'grass', 'Newport']] },
+    { m: 'July', ev: [['Washington Open', 'atp500', 'hard', 'Washington'], ['Croatia Open', 'atp250', 'clay', 'Umag'], ['Austrian Open', 'atp250', 'clay', 'Kitzbühel']], olympics: true },
+    { m: 'August', ev: [['Canadian Open', 'm1000', 'hard', 'canada']] },
+    { m: 'August', ev: [['Cincinnati Open', 'm1000', 'hard', 'Cincinnati']] },
+    { m: 'August', ev: [['Winston-Salem Open', 'atp250', 'hard', 'Winston-Salem']] },
+    { m: 'September', ev: [['US Open', 'gs', 'hard', 'New York']] },
+    { m: 'September', ev: [['Chengdu Open', 'atp250', 'hard', 'Chengdu'], ['Hangzhou Open', 'atp250', 'hard', 'Hangzhou']] },
+    { m: 'September', ev: [['China Open', 'atp500', 'hard', 'Beijing'], ['Japan Open', 'atp500', 'hard', 'Tokyo']] },
+    { m: 'October', ev: [['Shanghai Masters', 'm1000', 'hard', 'Shanghai']] },
+    { m: 'October', ev: [['Stockholm Open', 'atp250', 'hard', 'Stockholm'], ['European Open', 'atp250', 'hard', 'Antwerp'], ['Almaty Open', 'atp250', 'hard', 'Almaty']] },
+    { m: 'October', ev: [['Swiss Indoors', 'atp500', 'hard', 'Basel'], ['Vienna Open', 'atp500', 'hard', 'Vienna']] },
+    { m: 'October', ev: [['Paris Masters', 'm1000', 'hard', 'Paris']] },
+    { m: 'November', ev: [['Moselle Open', 'atp250', 'hard', 'Metz'], ['Hellenic Championship', 'atp250', 'hard', 'Athens']] },
+    { m: 'November', ev: [['ATP Finals', 'finals', 'hard', 'Turin']] },
   ];
+  const WEEKS = CAL.length;
+  const OLYMPIC_HOSTS = { 2028: 'Los Angeles', 2032: 'Brisbane' };
+  const CHALLENGER_CITIES = {
+    hard: ['Canberra', 'Phoenix', 'Lille', 'Bengaluru', 'Cary', 'Bratislava', 'Helsinki', 'Champaign', 'Yokohama', 'Charlottesville'],
+    clay: ['Aix-en-Provence', 'Bordeaux', 'Prague', 'Heilbronn', 'Braunschweig', 'Genoa', 'Sopot', 'Mauthausen', 'Santiago', 'Florianópolis'],
+    grass: ['Surbiton', 'Nottingham', 'Ilkley', 'Birmingham'],
+  };
 
   const STYLES = {
     allround: { name: 'All-rounder', desc: 'Solid at everything.', attr: { power: 50, control: 50, speed: 50, touch: 50, serve: 50 } },
@@ -57,7 +94,6 @@ window.CourtsideCareer = (() => {
     counter: { name: 'Counter-puncher', desc: 'Fast and steady. Gets everything back.', attr: { power: 42, control: 60, speed: 62, touch: 46, serve: 40 } },
     touch: { name: 'Touch artist', desc: 'Slices, drop shots and clever angles.', attr: { power: 44, control: 54, speed: 50, touch: 64, serve: 38 } },
   };
-
   const ATTRS = [
     ['power', 'Power', 'Harder forehands and backhands put more pressure on your opponent.'],
     ['control', 'Control', 'Fewer errors on every shot.'],
@@ -65,21 +101,23 @@ window.CourtsideCareer = (() => {
     ['touch', 'Touch', 'Better slices and drop shots.'],
     ['serve', 'Serve', 'Fewer faults, more aces and more pressure on serve.'],
   ];
-
   const SURF_NAME = { hard: 'Hard', clay: 'Clay', grass: 'Grass' };
+  const MEDAL = { gold: '🥇 Gold', silver: '🥈 Silver', bronze: '🥉 Bronze' };
 
   // ---------- Save / load ----------
   let save = null;
   let storageOk = true;
+  let migratedNote = false;
   function load() {
     try {
       const raw = localStorage.getItem(KEY);
       save = raw ? JSON.parse(raw) : null;
-      if (save && save.v !== 1) save = null;
     } catch (e) {
       storageOk = false;
       save = null;
     }
+    if (save && save.v === 1) migrateV1();
+    if (save && save.v !== 2) save = null;
   }
   function persist() {
     try { localStorage.setItem(KEY, JSON.stringify(save)); storageOk = true; } catch (e) { storageOk = false; }
@@ -88,14 +126,31 @@ window.CourtsideCareer = (() => {
     try { localStorage.removeItem(KEY); } catch (e) { /* ignore */ }
     save = null;
   }
+  // Careers from the first version move onto the real calendar. You keep
+  // your player, skills, money, record and titles; your ranking restarts.
+  function migrateV1() {
+    const old = save, op = old.player;
+    const tierMap = { challenger: 'challenger', t250: 'atp250', t500: 'atp500', masters: 'm1000', major: 'gs' };
+    save = newSave({ ...op, setGames: (old.settings && old.settings.setGames) || 4, slamBestOf: 5 });
+    Object.assign(save.player, {
+      sp: op.sp || 0, money: op.money || 0, wins: op.wins || 0, losses: op.losses || 0,
+      titles: (op.titles || []).map((t) => ({ name: t.name, tier: tierMap[t.tier] || 'challenger', year: FIRST_YEAR - 1, surface: t.surface })),
+      history: [], attr: op.attr,
+    });
+    migratedNote = true;
+    persist();
+  }
 
-  // ---------- Rankings ----------
+  const year = () => FIRST_YEAR + save.season - 1;
+  const absWeek = () => (save.season - 1) * WEEKS + save.week;
+
+  // ---------- Rankings (rolling 52 weeks, like the real ATP ranking) ----------
   function makeLadder(seedBase) {
     const rng = Looks.seeded(seedBase);
     const surfaces = ['hard', 'clay', 'grass', 'hard'];
-    return Array.from({ length: 300 }, (_, i) => ({
+    return Array.from({ length: 500 }, (_, i) => ({
       id: i + 1,
-      pts: Math.max(4, Math.round(6000 * Math.pow(i + 1, -0.95) * (0.9 + rng() * 0.2))),
+      pts: Math.max(20, Math.round(12000 * Math.pow(i + 1, -0.75) * (0.92 + rng() * 0.16))),
       pref: surfaces[Math.floor(rng() * surfaces.length)],
     }));
   }
@@ -106,79 +161,132 @@ window.CourtsideCareer = (() => {
     return { first, last, name: `${first} ${last}`, look: Looks.randomLook(Looks.seeded(save.seedBase + id * 104729)) };
   }
   const sortedLadder = () => save.ladder.slice().sort((a, b) => b.pts - a.pts);
-  function rankOfPoints(pts) { return 1 + save.ladder.filter((p) => p.pts > pts).length; }
+  const rankOfPoints = (pts) => 1 + save.ladder.filter((p) => p.pts > pts).length;
   function rankOfId(id) {
     const me = save.ladder.find((p) => p.id === id);
-    return 1 + save.ladder.filter((p) => p.pts > me.pts).length;
+    return 1 + save.ladder.filter((p) => p.pts > me.pts).length + (save.player.points > me.pts ? 1 : 0);
   }
   const myRank = () => rankOfPoints(save.player.points);
-  // How strong an opponent plays, from their ranking.
-  const rankSkill = (rank) => clamp(0.95 - 0.12 * Math.log(rank), 0.25, 0.92);
+  // Points earned more than a year ago drop off.
+  function recomputePoints() {
+    const now = absWeek();
+    save.player.pointsLog = save.player.pointsLog.filter((e) => now - e.abs < WEEKS);
+    save.player.points = save.player.pointsLog.reduce((s, e) => s + e.pts, 0);
+  }
+  const rankSkill = (rank) => clamp(0.95 - 0.12 * Math.log(rank), 0.22, 0.93);
+  // Rivals ranked ahead of you (for the ATP Finals field).
+  function topIds(n) {
+    const lad = sortedLadder(), mine = save.player.points, out = [];
+    for (const p of lad) { if (out.length >= n) break; out.push(p.id); }
+    // you take one of the top-n places if your points are high enough
+    return lad.filter((p) => p.pts > mine).length < n ? out.slice(0, n - 1) : out;
+  }
 
   // ---------- Events ----------
+  function cityOf(e) {
+    if (e[3] === 'canada') return year() % 2 ? 'Toronto' : 'Montréal';
+    return e[3];
+  }
   function weekEvents() {
-    const wk = SEASON[save.week];
-    return [
-      { ...wk },
-      { name: `${CITIES[(save.week + save.season * 5) % CITIES.length]} Challenger`, tier: 'challenger', surface: wk.surface },
-    ];
+    const wk = CAL[save.week];
+    const list = wk.ev.map((e) => ({ name: e[0], tier: e[1], surface: e[2], city: cityOf(e) }));
+    if (wk.olympics && year() % 4 === 0) {
+      const host = OLYMPIC_HOSTS[year()] || 'Olympic Games';
+      list.unshift({ name: `${year()} Olympic Games`, tier: 'olympics', surface: 'hard', city: host });
+    }
+    const surf = wk.ev[0][2]; // Challengers that week use the main event's surface
+    const cities = CHALLENGER_CITIES[surf];
+    const city = cities[(save.week + save.season * 3) % cities.length];
+    list.push({ name: `${city} Challenger`, tier: 'challenger', surface: surf, city });
+    return list;
   }
   const canEnter = (ev) => myRank() <= TIERS[ev.tier].minRank;
+  const lockText = (ev) => (ev.tier === 'finals' ? 'Only the top 8 in the rankings qualify'
+    : ev.tier === 'olympics' ? 'Needs a top-70 ranking to be selected'
+      : `Needs a top-${TIERS[ev.tier].minRank} ranking`);
   function roundName(roundsLeft) {
-    return ['Final', 'Semifinal', 'Quarterfinal', 'Round of 16', 'Round of 32', 'Round of 64'][roundsLeft - 1] || 'First round';
+    return ['Final', 'Semifinal', 'Quarterfinal', 'Round of 16', 'Round of 32', 'Round of 64', 'Round of 128'][roundsLeft - 1] || 'First round';
   }
-
-  function pickOpponent() {
-    const cur = save.current, tier = TIERS[cur.tier];
-    const [lo, hi] = tier.field;
-    const t = tier.rounds > 1 ? cur.round / (tier.rounds - 1) : 1;
-    const target = Math.round(hi + (lo - hi) * Math.pow(t, 1.3));
-    const ladder = sortedLadder();
-    const used = new Set(cur.opps);
-    let best = null;
-    for (let tries = 0; tries < 40 && !best; tries++) {
-      // anyone from roughly 30% better-ranked than the target down to the target
-      const r = clamp(Math.round(target * (0.68 + Math.random() * 0.34)) + Math.floor(Math.random() * 5) - 2, 1, ladder.length);
-      const cand = ladder[r - 1];
-      if (!used.has(cand.id)) best = cand;
+  function matchLabel(cur) {
+    const t = TIERS[cur.tier];
+    if (t.kind === 'finals') {
+      if (cur.stage === 'rr') return `Round robin · match ${cur.rrPlayed + 1} of 3`;
+      return cur.stage === 'sf' ? 'Semifinal' : 'Final';
     }
-    if (!best) best = ladder.find((p) => !used.has(p.id));
-    cur.opps.push(best.id);
-    return best.id;
+    if (cur.stage === 'bronze') return 'Bronze medal match';
+    const left = t.rounds - cur.round;
+    if (t.kind === 'olympics' && left === 1) return 'Gold medal match';
+    return roundName(left);
+  }
+  const bestOfFor = (cur) => (TIERS[cur.tier].slam ? save.settings.slamBestOf : (cur.tier === 'finals' || cur.tier === 'olympics') ? 3 : 1);
+
+  function pickFromRange(lo, hi, frac, used) {
+    const ladder = sortedLadder();
+    const target = Math.round(hi + (lo - hi) * Math.pow(frac, 1.3));
+    for (let tries = 0; tries < 40; tries++) {
+      const r = clamp(Math.round(target * (0.68 + Math.random() * 0.34)) + Math.floor(Math.random() * 5) - 2, 1, ladder.length);
+      if (!used.has(ladder[r - 1].id)) return ladder[r - 1].id;
+    }
+    return ladder.find((p) => !used.has(p.id)).id;
   }
   function currentOpponent() {
-    const cur = save.current;
-    if (cur.opps.length <= cur.round) pickOpponent();
-    return cur.opps[cur.round];
+    const cur = save.current, t = TIERS[cur.tier];
+    if (cur.oppId) return cur.oppId;
+    const used = new Set(cur.opps);
+    if (t.kind === 'finals') {
+      if (cur.stage === 'rr') cur.oppId = cur.group[cur.rrPlayed];
+      else {
+        const pool = topIds(8).filter((id) => !used.has(id) && !cur.group.includes(id));
+        cur.oppId = pool.length ? pool[Math.floor(Math.random() * pool.length)] : topIds(8).find((id) => !used.has(id)) || cur.group[0];
+      }
+    } else if (cur.stage === 'bronze') {
+      cur.oppId = pickFromRange(1, 30, 0.6, used);
+    } else {
+      const [lo, hi] = t.field;
+      cur.oppId = pickFromRange(lo, hi, t.rounds > 1 ? cur.round / (t.rounds - 1) : 1, used);
+    }
+    cur.opps.push(cur.oppId);
+    return cur.oppId;
   }
 
   function enterEvent(ev) {
-    save.current = { ...ev, round: 0, opps: [], results: [] };
+    save.current = { ...ev, round: 0, opps: [], oppId: null, stage: null };
+    if (ev.tier === 'finals') {
+      const others = topIds(8);
+      for (let i = others.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [others[i], others[j]] = [others[j], others[i]]; }
+      Object.assign(save.current, { stage: 'rr', group: others.slice(0, 3), rrPlayed: 0, rrWins: 0, earnedPts: 0, earnedCash: FINALS.entryCash });
+    }
     persist();
     renderHub();
   }
 
   function advanceWeek() {
     save.week += 1;
-    // Rival players' points drift a little each week.
-    save.ladder.forEach((p) => { p.pts = Math.max(4, Math.round(p.pts * (0.97 + Math.random() * 0.065))); });
-    if (save.week >= SEASON.length) {
+    save.ladder.forEach((p) => { p.pts = Math.max(20, Math.round(p.pts * (0.975 + Math.random() * 0.05))); });
+    if (save.week >= WEEKS) {
       save.week = 0;
       save.season += 1;
       save.player.age += 1;
       if (save.player.age > 31) save.player.attr.speed = Math.max(20, save.player.attr.speed - 2);
     }
+    recomputePoints();
+    save.player.bestRank = Math.min(save.player.bestRank, myRank());
   }
 
   // ---------- Playing a match ----------
-  function playMatch() {
-    const cur = save.current, tier = TIERS[cur.tier], pl = save.player;
+  function opponentInfo() {
+    const cur = save.current;
     const oppId = currentOpponent();
     const opp = profile(oppId);
     const lad = save.ladder.find((p) => p.id === oppId);
     const oppRank = rankOfId(oppId);
-    let skill = rankSkill(oppRank) + (lad.pref === cur.surface ? 0.05 : 0);
-    skill = clamp(skill, 0.22, 0.93);
+    const skill = clamp(rankSkill(oppRank) + (lad.pref === cur.surface ? 0.05 : 0), 0.22, 0.93);
+    return { oppId, opp, lad, oppRank, skill };
+  }
+
+  function playMatch() {
+    const cur = save.current, pl = save.player;
+    const { opp, oppRank, skill } = opponentInfo();
     const oppLook = { ...opp.look };
     if (oppLook.shirt === pl.look.shirt) oppLook.shirt = pl.look.shirt === '#ef4444' ? '#f8fafc' : '#ef4444';
     const myShort = pl.name.length <= 12 ? pl.name : pl.name.split(' ').slice(-1)[0];
@@ -189,66 +297,109 @@ window.CourtsideCareer = (() => {
       skill,
       ts: 1.0 + (pl.attr.speed / 100) * 0.35,
       setGames: save.settings.setGames,
-      bestOf: tier.bestOf || 1,
+      bestOf: bestOfFor(cur),
       names: { short: [myShort, opp.last], call: [myCall, opp.last] },
       looks: [pl.look, oppLook],
       attr: pl.attr,
-      title: `${cur.name} · ${roundName(tier.rounds - cur.round)}`,
+      title: `${cur.name} · ${matchLabel(cur)}`,
       onEnd: (res) => afterMatch(res, opp, oppRank),
     });
   }
 
-  function afterMatch(res, opp, oppRank) {
-    const cur = save.current, tier = TIERS[cur.tier], pl = save.player;
-    const rName = roundName(tier.rounds - cur.round);
-    const rankBefore = myRank();
-    pl.history.unshift({
-      event: cur.name, round: rName, opp: opp.name, oppRank, score: res.setLine, won: res.won, retired: res.retired,
-      season: save.season,
-    });
-    pl.history = pl.history.slice(0, 10);
+  // Quick result without playing, from your skills against the opponent's.
+  function simulateMatch() {
+    const cur = save.current, pl = save.player;
+    const { opp, oppRank, skill } = opponentInfo();
+    const avg = ATTRS.reduce((s, [k]) => s + pl.attr[k], 0) / ATTRS.length;
+    const mine = 0.42 + (avg - 50) * 0.0094;
+    const pSet = 1 / (1 + Math.exp(-(mine - skill) * 10));
+    const bo = bestOfFor(cur), need = Math.ceil(bo / 2), G = save.settings.setGames;
+    const sets = [];
+    let a = 0, b = 0;
+    while (a < need && b < need) {
+      const iWin = Math.random() < pSet;
+      const loser = Math.random() < 0.2 ? G : Math.floor(Math.random() * (G - 1));
+      const w = loser === G ? G + 1 : G;
+      sets.push(iWin ? `${w}–${loser}` : `${loser}–${w}`);
+      if (iWin) a++; else b++;
+    }
+    afterMatch({ won: a > b, retired: false, setLine: sets.join(', '), longest: null, statsHtml: '', simulated: true }, opp, oppRank);
+  }
 
-    let headline, lines = [], eventOver = false, roundsWon;
-    if (res.won) {
-      pl.wins += 1;
-      pl.sp += 2;
-      lines.push('+2 skill points');
-      cur.round += 1;
-      if (cur.round >= tier.rounds) {
-        eventOver = true;
-        roundsWon = tier.rounds;
-        headline = `🏆 Champion of the ${cur.name}!`;
-        pl.titles.unshift({ name: cur.name, tier: cur.tier, season: save.season, surface: cur.surface });
-        pl.sp += 3;
-        lines.push('+3 bonus skill points for the title');
+  function afterMatch(res, opp, oppRank) {
+    const cur = save.current, t = TIERS[cur.tier], pl = save.player;
+    const label = matchLabel(cur);
+    const rankBefore = myRank();
+    pl.history.unshift({ event: cur.name, round: label, opp: opp.name, oppRank, score: res.setLine, won: res.won, retired: res.retired, sim: !!res.simulated, year: year() });
+    pl.history = pl.history.slice(0, 12);
+    if (res.won) { pl.wins += 1; pl.sp += 2; } else { pl.losses += 1; pl.sp += 1; }
+    const lines = [res.won ? '+2 skill points' : '+1 skill point'];
+    cur.oppId = null;
+
+    let headline, finish = null; // finish: { pts, cash, title, medal }
+    if (t.kind === 'finals') {
+      if (cur.stage === 'rr') {
+        cur.rrPlayed += 1;
+        if (res.won) { cur.rrWins += 1; cur.earnedPts += FINALS.rrPts; cur.earnedCash += FINALS.rrCash; }
+        if (cur.rrPlayed < 3) headline = res.won ? `Round-robin win over ${opp.name}! (${cur.rrWins}–${cur.rrPlayed - cur.rrWins})` : `${opp.name} beats you in the round robin. (${cur.rrWins}–${cur.rrPlayed - cur.rrWins})`;
+        else if (cur.rrWins >= 2) { cur.stage = 'sf'; headline = `You finish the group ${cur.rrWins}–${3 - cur.rrWins} and reach the semifinals!`; }
+        else { headline = `You go ${cur.rrWins}–${3 - cur.rrWins} in the group and are out of the ATP Finals.`; finish = { pts: cur.earnedPts, cash: cur.earnedCash }; }
+      } else if (cur.stage === 'sf') {
+        if (res.won) { cur.stage = 'f'; cur.earnedPts += FINALS.sfPts; cur.earnedCash += FINALS.sfCash; headline = `You beat ${opp.name}. You're in the ATP Finals final!`; }
+        else { headline = `${opp.name} beats you in the ATP Finals semifinal.`; finish = { pts: cur.earnedPts, cash: cur.earnedCash }; }
       } else {
-        headline = `You beat ${opp.name}. You're into the ${roundName(tier.rounds - cur.round)}!`;
+        if (res.won) { cur.earnedPts += FINALS.fPts; cur.earnedCash += FINALS.fCash; headline = '🏆 You are the ATP Finals champion!'; finish = { pts: cur.earnedPts, cash: cur.earnedCash, title: true }; }
+        else { headline = `${opp.name} wins the ATP Finals. Runner-up for you.`; finish = { pts: cur.earnedPts, cash: cur.earnedCash }; }
       }
+    } else if (t.kind === 'olympics') {
+      if (cur.stage === 'bronze') {
+        headline = res.won ? `🥉 Olympic bronze medal! You beat ${opp.name}.` : `${opp.name} takes the bronze. You finish fourth.`;
+        finish = { pts: 0, cash: 0, medal: res.won ? 'bronze' : null };
+      } else if (res.won) {
+        cur.round += 1;
+        if (cur.round >= t.rounds) { headline = `🥇 Olympic champion! Gold medal in ${cur.city}!`; finish = { pts: 0, cash: 0, medal: 'gold' }; }
+        else headline = `You beat ${opp.name}. On to the ${matchLabel(cur)}!`;
+      } else if (t.rounds - cur.round === 1) {
+        headline = `🥈 ${opp.name} wins gold. You take the silver medal!`;
+        finish = { pts: 0, cash: 0, medal: 'silver' };
+      } else if (t.rounds - cur.round === 2) {
+        cur.stage = 'bronze';
+        headline = `${opp.name} wins the semifinal. You'll play for the bronze medal.`;
+      } else {
+        headline = `${opp.name} knocks you out of the Olympics in the ${label}.`;
+        finish = { pts: 0, cash: 0 };
+      }
+    } else if (res.won) {
+      cur.round += 1;
+      if (cur.round >= t.rounds) {
+        headline = `🏆 ${cur.name} champion!`;
+        finish = { pts: t.pts[cur.round], cash: t.cash[cur.round], title: true };
+      } else headline = `You beat ${opp.name}. You're into the ${matchLabel(cur)}!`;
     } else {
-      pl.losses += 1;
-      pl.sp += 1;
-      lines.push('+1 skill point');
-      eventOver = true;
-      roundsWon = cur.round;
-      headline = res.retired ? `You retired against ${opp.name} in the ${rName}.` : `${opp.name} knocks you out in the ${rName}.`;
+      headline = res.retired ? `You retired against ${opp.name} in the ${label}.` : `${opp.name} knocks you out in the ${label}.`;
+      finish = { pts: t.pts[cur.round], cash: t.cash[cur.round] };
     }
 
-    if (eventOver) {
-      const pts = tier.pts[roundsWon], cash = tier.cash[roundsWon];
-      pl.points += pts;
-      pl.money += cash;
-      lines.unshift(`+${pts} ranking points`, `+${money(cash)} prize money`);
+    if (finish) {
+      if (finish.pts) pl.pointsLog.push({ abs: absWeek(), pts: finish.pts });
+      pl.money += finish.cash;
+      if (finish.pts) lines.unshift(`+${finish.pts} ranking points`);
+      if (finish.cash) lines.unshift(`+${money(finish.cash)} prize money`);
+      if (finish.title) {
+        pl.titles.unshift({ name: cur.name, tier: cur.tier, year: year(), surface: cur.surface });
+        pl.sp += 3;
+        lines.push('+3 bonus skill points for the title');
+      }
+      if (finish.medal) pl.medals.unshift({ medal: finish.medal, year: year(), city: cur.city });
       save.current = null;
       advanceWeek();
     }
+    recomputePoints();
     const rankAfter = myRank();
-    pl.bestRank = Math.min(pl.bestRank || 9999, rankAfter);
+    pl.bestRank = Math.min(pl.bestRank, rankAfter);
     persist();
-
-    const rankLine = eventOver
-      ? `Ranking: #${rankBefore} → <b>#${rankAfter}</b>${rankAfter < rankBefore ? ' ▲' : ''}`
-      : '';
-    renderResult(res, headline, lines, rankLine, !res.won || eventOver);
+    const rankLine = finish ? `ATP ranking: #${rankBefore} → <b>#${rankAfter}</b>${rankAfter < rankBefore ? ' ▲' : rankAfter > rankBefore ? ' ▼' : ''}` : '';
+    renderResult(res, headline, lines, rankLine);
   }
 
   // ---------- Screens ----------
@@ -260,21 +411,19 @@ window.CourtsideCareer = (() => {
     else renderCreator();
   }
 
-  function portraitCanvas(canvas, look, bg = true) {
+  function portraitCanvas(canvas, look) {
+    if (!canvas) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const w = canvas.clientWidth || canvas.width, h = canvas.clientHeight || canvas.height;
     canvas.width = w * dpr;
     canvas.height = h * dpr;
     const c = canvas.getContext('2d');
     c.setTransform(dpr, 0, 0, dpr, 0, 0);
-    c.clearRect(0, 0, w, h);
-    if (bg) {
-      const g = c.createRadialGradient(w / 2, h * 0.35, 4, w / 2, h * 0.5, h * 0.8);
-      g.addColorStop(0, '#2a4566');
-      g.addColorStop(1, '#13202f');
-      c.fillStyle = g;
-      c.fillRect(0, 0, w, h);
-    }
+    const g = c.createRadialGradient(w / 2, h * 0.35, 4, w / 2, h * 0.5, h * 0.8);
+    g.addColorStop(0, '#2a4566');
+    g.addColorStop(1, '#13202f');
+    c.fillStyle = g;
+    c.fillRect(0, 0, w, h);
     Looks.drawPortrait(c, look, w / 2, h * 0.42, h * 0.92);
   }
 
@@ -282,7 +431,7 @@ window.CourtsideCareer = (() => {
   let draft = null;
   function renderCreator() {
     draft = draft || {
-      name: '', age: 19, style: 'allround', setGames: 4,
+      name: '', age: 19, style: 'allround', setGames: 4, slamBestOf: 5,
       look: { ...Looks.defaultLook(), shirt: Looks.SHIRTS[Math.floor(Math.random() * 6)] },
     };
     const sw = (key, colors) => `<div class="swatches" data-key="${key}">${colors.map((col) =>
@@ -294,7 +443,7 @@ window.CourtsideCareer = (() => {
     panel().innerHTML = `
       <button class="back-link" data-home>← Main menu</button>
       <h2>Create your player</h2>
-      <p class="lead">Design your player, choose a playing style, and start at the bottom of the rankings.</p>
+      <p class="lead">Design your player, choose a playing style, and start at the bottom of the ATP rankings.</p>
       <div class="creator">
         <div class="creator-preview">
           <canvas id="cr-portrait" class="portrait big"></canvas>
@@ -328,8 +477,9 @@ window.CourtsideCareer = (() => {
           ${row('Racket', sw('racket', Looks.RACKETS))}
 
           <div class="cr-section">Matches</div>
-          ${row('Match length', seg('setGames', [[4, 'Quick sets (to 4)'], [6, 'Full sets (to 6)']], draft.setGames, 'draft'))}
-          <p class="cr-hint">Majors are best of 3 sets.</p>
+          ${row('Set length', seg('setGames', [[4, 'Quick sets (to 4)'], [6, 'Full sets (to 6)']], draft.setGames, 'draft'))}
+          ${row('Grand Slams', seg('slamBestOf', [[5, 'Best of 5 (like the real thing)'], [3, 'Best of 3']], draft.slamBestOf, 'draft'))}
+          <p class="cr-hint">Other events are one set. The ATP Finals and Olympics are best of 3.</p>
         </div>
       </div>
       <p class="cr-error" id="cr-error"></p>
@@ -359,7 +509,7 @@ window.CourtsideCareer = (() => {
       if (!b) return;
       let v = b.dataset.val;
       if (v === 'true' || v === 'false') v = v === 'true';
-      if (box.dataset.key === 'setGames') v = +v;
+      if (box.dataset.key === 'setGames' || box.dataset.key === 'slamBestOf') v = +v;
       if (box.dataset.target === 'draft') draft[box.dataset.key] = v;
       else draft.look[box.dataset.key] = v;
       $$('button', box).forEach((x) => x.classList.toggle('on', x === b));
@@ -389,22 +539,26 @@ window.CourtsideCareer = (() => {
   }
   const attrSummary = (a) => ATTRS.map(([k, n]) => `${n} ${a[k]}`).join(' · ');
 
-  function createCareer(d) {
+  function newSave(d) {
     const seedBase = Math.floor(Math.random() * 1e9);
-    save = {
-      v: 1,
+    return {
+      v: 2,
       seedBase,
       season: 1,
       week: 0,
-      settings: { setGames: d.setGames },
+      settings: { setGames: d.setGames, slamBestOf: d.slamBestOf },
       ladder: makeLadder(seedBase),
       current: null,
       player: {
         name: d.name, age: d.age, style: d.style, look: d.look,
         attr: styleAttrs(d.style, d.age),
-        sp: 0, money: 0, points: 15, wins: 0, losses: 0, titles: [], history: [], bestRank: 9999,
+        sp: 0, money: 0, points: 0, pointsLog: [], wins: 0, losses: 0,
+        titles: [], medals: [], history: [], bestRank: 9999,
       },
     };
+  }
+  function createCareer(d) {
+    save = newSave(d);
     save.player.bestRank = myRank();
     draft = null;
     persist();
@@ -413,58 +567,79 @@ window.CourtsideCareer = (() => {
 
   // ----- Career hub -----
   let retireArmed = false;
+  function tierTag(tier) { return `<span class="tier-tag ${tier}">${TIERS[tier].label}</span>`; }
+
   function renderHub(fresh = false) {
     const pl = save.player, rank = myRank(), cur = save.current;
     retireArmed = false;
 
     let main;
     if (cur) {
-      const tier = TIERS[cur.tier];
-      const oppId = currentOpponent();
-      const opp = profile(oppId), oppRank = rankOfId(oppId);
-      const lad = save.ladder.find((p) => p.id === oppId);
-      const roundsLeft = tier.rounds - cur.round;
-      const bracket = Array.from({ length: tier.rounds }, (_, i) => {
-        const name = roundName(tier.rounds - i);
-        const state = i < cur.round ? 'done' : i === cur.round ? 'now' : '';
-        return `<li class="${state}">${i < cur.round ? '✓ ' : ''}${name}</li>`;
-      }).join('');
+      const t = TIERS[cur.tier];
+      const { opp, oppRank, lad } = opponentInfo();
+      let progress;
+      if (t.kind === 'finals') {
+        const steps = ['Group match 1', 'Group match 2', 'Group match 3', 'Semifinal', 'Final'];
+        const at = cur.stage === 'rr' ? cur.rrPlayed : cur.stage === 'sf' ? 3 : 4;
+        progress = steps.map((s, i) => `<li class="${i < at ? 'done' : i === at ? 'now' : ''}">${i < at ? '✓ ' : ''}${s}</li>`).join('')
+          + `<li class="muted-li">Group record ${cur.rrWins}–${cur.rrPlayed - cur.rrWins}</li>`;
+      } else {
+        progress = Array.from({ length: t.rounds }, (_, i) => {
+          let name = roundName(t.rounds - i);
+          if (t.kind === 'olympics' && i === t.rounds - 1) name = 'Gold medal match';
+          const done = i < cur.round, now = i === cur.round && cur.stage !== 'bronze';
+          return `<li class="${done ? 'done' : now ? 'now' : ''}">${done ? '✓ ' : ''}${name}</li>`;
+        }).join('') + (cur.stage === 'bronze' ? '<li class="now">Bronze medal match</li>' : '');
+      }
       const secs = Game.decisionTime(1.0 + (pl.attr.speed / 100) * 0.35, cur.surface);
+      const bo = bestOfFor(cur);
       main = `
-        <div class="ev-head">
-          <div>
-            <h3>${esc(cur.name)}</h3>
-            <div class="ev-tags"><span class="surface-tag ${cur.surface}">${SURF_NAME[cur.surface]}</span><span class="tier-tag">${tier.name}</span></div>
-          </div>
-        </div>
-        <ol class="bracket">${bracket}</ol>
+        <h3>${esc(cur.name)}</h3>
+        <div class="ev-tags"><span class="surface-tag ${cur.surface}">${SURF_NAME[cur.surface]}</span>${tierTag(cur.tier)}<span class="muted city">${esc(cur.city)}</span></div>
+        <ol class="bracket">${progress}</ol>
         <div class="opp-card">
           <canvas class="portrait small" id="opp-portrait"></canvas>
           <div>
-            <div class="muted">${roundName(roundsLeft)} opponent</div>
+            <div class="muted">${matchLabel(cur)}</div>
             <div class="opp-name">${esc(opp.name)}</div>
-            <div class="muted">World #${oppRank}${lad.pref === cur.surface ? ` · loves ${SURF_NAME[cur.surface].toLowerCase()} courts` : ''}</div>
+            <div class="muted">ATP #${oppRank}${lad.pref === cur.surface ? ` · loves ${SURF_NAME[cur.surface].toLowerCase()} courts` : ''}</div>
           </div>
         </div>
-        <p class="muted small-print">About ${secs.toFixed(1)}s to choose each shot here. ${tier.bestOf === 3 ? 'Best of 3 sets.' : 'One set.'}</p>
-        <button class="primary" id="play-btn">Play ${roundName(roundsLeft)}</button>`;
+        <p class="muted small-print">About ${secs.toFixed(1)}s to choose each shot here. ${bo === 1 ? 'One set.' : `Best of ${bo} sets.`}</p>
+        <div class="btn-row">
+          <button class="primary" id="play-btn">Play ${matchLabel(cur)}</button>
+          <button class="ghost" id="sim-btn" title="Get a quick result based on your skills">Simulate</button>
+        </div>`;
     } else {
       const evs = weekEvents();
       const cards = evs.map((ev, i) => {
-        const tier = TIERS[ev.tier], ok = canEnter(ev);
+        const t = TIERS[ev.tier], ok = canEnter(ev);
+        let info;
+        if (ev.tier === 'finals') info = 'The top 8 players of the season · round robin, then semifinals and final · up to 1,500 pts';
+        else if (ev.tier === 'olympics') info = `${t.rounds} rounds · best of 3 sets · gold, silver and bronze medals (no ranking points)`;
+        else info = `${t.rounds} rounds${t.slam ? ` · best of ${save.settings.slamBestOf} sets` : ''} · winner gets ${t.pts[t.rounds].toLocaleString('en-US')} pts and ${money(t.cash[t.rounds])}`;
         return `
-          <div class="ev-card${ok ? '' : ' locked'}">
+          <div class="ev-card ${ev.tier}${ok ? '' : ' locked'}">
             <div class="ev-name">${esc(ev.name)}</div>
-            <div class="ev-tags"><span class="surface-tag ${ev.surface}">${SURF_NAME[ev.surface]}</span><span class="tier-tag">${tier.name}</span></div>
-            <div class="muted">${tier.rounds} rounds · winner gets ${tier.pts[tier.rounds]} pts and ${money(tier.cash[tier.rounds])}</div>
-            ${ok ? `<button class="primary small" data-enter="${i}">Enter</button>`
-              : `<div class="lock-note">Needs a top-${tier.minRank} ranking</div>`}
+            <div class="ev-tags"><span class="surface-tag ${ev.surface}">${SURF_NAME[ev.surface]}</span>${tierTag(ev.tier)}<span class="muted city">${esc(ev.city)}</span></div>
+            <div class="muted">${info}</div>
+            ${ok ? `<button class="primary small" data-enter="${i}">Enter</button>` : `<div class="lock-note">${lockText(ev)}</div>`}
           </div>`;
       }).join('');
       main = `
         <h3>This week</h3>
         <div class="ev-list">${cards}</div>
         <button class="ghost small" id="rest-btn">Rest this week</button>`;
+    }
+
+    // Upcoming big events
+    const upcoming = [];
+    for (let i = 1; i <= 6; i++) {
+      const w = (save.week + i) % WEEKS;
+      const yr = year() + Math.floor((save.week + i) / WEEKS);
+      const main1 = CAL[w].ev[0];
+      const oly = CAL[w].olympics && yr % 4 === 0 ? ` + ${yr} Olympics` : '';
+      upcoming.push(`<li><span class="muted">${CAL[w].m.slice(0, 3)}</span> ${esc(main1[0])}${CAL[w].ev.length > 1 ? ` <span class="muted">+${CAL[w].ev.length - 1} more</span>` : ''}${oly} ${tierTag(main1[1])}</li>`);
     }
 
     const attrRows = ATTRS.map(([k, n, d]) => `
@@ -476,18 +651,21 @@ window.CourtsideCareer = (() => {
       </div>`).join('');
 
     const hist = pl.history.length
-      ? pl.history.map((h) => `<li><span class="${h.won ? 'w' : 'l'}">${h.won ? 'W' : 'L'}</span> ${esc(h.round)}, ${esc(h.event)} vs ${esc(h.opp)} (#${h.oppRank}) <span class="muted">${esc(h.score)}${h.retired ? ' ret.' : ''}</span></li>`).join('')
+      ? pl.history.map((h) => `<li><span class="${h.won ? 'w' : 'l'}">${h.won ? 'W' : 'L'}</span> ${esc(h.round)}, ${esc(h.event)} vs ${esc(h.opp)} (#${h.oppRank}) <span class="muted">${esc(h.score)}${h.retired ? ' ret.' : ''}${h.sim ? ' · sim' : ''}</span></li>`).join('')
       : '<li class="muted">No matches yet.</li>';
     const titles = pl.titles.length
-      ? pl.titles.map((t) => `<li>🏆 ${esc(t.name)} <span class="muted">(${TIERS[t.tier].name}, season ${t.season})</span></li>`).join('')
+      ? pl.titles.map((x) => `<li>🏆 ${esc(x.name)} <span class="muted">${x.year}</span> ${tierTag(x.tier)}</li>`).join('')
       : '<li class="muted">No titles yet.</li>';
+    const medals = pl.medals.map((m) => `<li>${MEDAL[m.medal]} · ${m.year} Olympics, ${esc(m.city)}</li>`).join('');
+    const count = (tier) => pl.titles.filter((x) => x.tier === tier).length;
 
     panel().innerHTML = `
       <div class="career-top">
         <button class="back-link" data-home>← Main menu</button>
-        <span class="muted">Season ${save.season} · Week ${save.week + 1} of ${SEASON.length}</span>
+        <span class="muted">${year()} season · ${CAL[save.week].m} · week ${save.week + 1} of ${WEEKS}</span>
       </div>
-      ${fresh ? `<div class="welcome">Welcome to the tour, <b>${esc(pl.name)}</b>! You start at world #${rank}. Win Challengers to earn ranking points and unlock bigger events.</div>` : ''}
+      ${fresh ? `<div class="welcome">Welcome to the tour, <b>${esc(pl.name)}</b>! You start outside the top 500. Win Challengers to earn ranking points, then work your way into ATP events, the Masters 1000s and the Grand Slams.</div>` : ''}
+      ${migratedNote ? '<div class="welcome">Your career has moved onto the real ATP calendar. You kept your player, skills, money and titles, and your ranking starts again in the new system.</div>' : ''}
       ${storageOk ? '' : '<div class="welcome warn">This browser is blocking storage, so your career won\'t be saved when you close the page.</div>'}
       <div class="career-grid">
         <section class="card player-card">
@@ -495,12 +673,14 @@ window.CourtsideCareer = (() => {
           <h2>${esc(pl.name)}</h2>
           <div class="muted">Age ${pl.age} · ${STYLES[pl.style].name}</div>
           <div class="stat-grid">
-            <div><span>World rank</span><b>#${rank}</b></div>
+            <div><span>ATP rank</span><b>#${rank}</b></div>
             <div><span>Best rank</span><b>#${pl.bestRank}</b></div>
-            <div><span>Points</span><b>${pl.points.toLocaleString('en-US')}</b></div>
+            <div><span>Points (52 wks)</span><b>${pl.points.toLocaleString('en-US')}</b></div>
             <div><span>Prize money</span><b>${money(pl.money)}</b></div>
             <div><span>Win–loss</span><b>${pl.wins}–${pl.losses}</b></div>
             <div><span>Titles</span><b>${pl.titles.length}</b></div>
+            <div><span>Grand Slams</span><b>${count('gs')}</b></div>
+            <div><span>Masters 1000</span><b>${count('m1000')}</b></div>
           </div>
         </section>
         <section class="card">${main}</section>
@@ -511,18 +691,22 @@ window.CourtsideCareer = (() => {
         <div class="attrs">${attrRows}</div>
       </section>
       <div class="career-grid">
-        <section class="card"><h3>Recent results</h3><ul class="hist">${hist}</ul></section>
-        <section class="card"><h3>Titles</h3><ul class="hist">${titles}</ul></section>
+        <section class="card"><h3>Coming up</h3><ul class="hist upcoming">${upcoming.join('')}</ul></section>
+        <section class="card"><h3>Titles &amp; medals</h3><ul class="hist">${medals}${titles}</ul></section>
       </div>
+      <section class="card"><h3>Recent results</h3><ul class="hist">${hist}</ul></section>
       <div class="career-foot">
         <button class="ghost danger small" id="retire-btn">Retire and delete career</button>
       </div>`;
+    migratedNote = false;
     show();
     wireHome();
 
     requestAnimationFrame(() => {
+      // the hub may already have been replaced (e.g. by a simulated result)
+      if (!$('#me-portrait')) return;
       portraitCanvas($('#me-portrait'), pl.look);
-      if (cur) {
+      if (save.current && $('#opp-portrait')) {
         const opp = profile(currentOpponent());
         portraitCanvas($('#opp-portrait'), opp.look);
         Game.setIdleLooks(pl.look, opp.look);
@@ -533,6 +717,8 @@ window.CourtsideCareer = (() => {
 
     const play = $('#play-btn');
     if (play) play.addEventListener('click', playMatch);
+    const sim = $('#sim-btn');
+    if (sim) sim.addEventListener('click', simulateMatch);
     $$('[data-enter]', panel()).forEach((b) => b.addEventListener('click', () => enterEvent(weekEvents()[+b.dataset.enter])));
     const rest = $('#rest-btn');
     if (rest) rest.addEventListener('click', () => { advanceWeek(); persist(); renderHub(); });
@@ -558,9 +744,9 @@ window.CourtsideCareer = (() => {
 
   function renderResult(res, headline, lines, rankLine) {
     panel().innerHTML = `
-      <h2>${res.won ? '' : ''}${headline}</h2>
-      <p class="lead">Score: ${esc(res.setLine)} · Longest rally: ${res.longest} shots</p>
-      ${res.statsHtml}
+      <h2>${headline}</h2>
+      <p class="lead">Score: ${esc(res.setLine)}${res.simulated ? ' · simulated' : ` · Longest rally: ${res.longest} shots`}</p>
+      ${res.statsHtml || ''}
       <div class="rewards">${lines.map((l) => `<div>${l}</div>`).join('')}${rankLine ? `<div>${rankLine}</div>` : ''}</div>
       <button class="primary" id="continue-btn">Continue</button>`;
     show();
@@ -579,8 +765,8 @@ window.CourtsideCareer = (() => {
     const d = $('#career-btn-desc');
     if (!d) return;
     d.textContent = save
-      ? `Continue as ${save.player.name} · World #${myRank()} · Season ${save.season}`
-      : 'Create your own player and climb the pro rankings, one tournament at a time.';
+      ? `Continue as ${save.player.name} · ATP #${myRank()} · ${year()} season`
+      : 'Create your own player and play the real ATP calendar: Grand Slams, Masters 1000s, the ATP Finals and the Olympics.';
   }
   updateHomeButton();
 

@@ -443,7 +443,7 @@
     sc.sets.push([...sc.games]);
     sc.setsWon[w]++;
     sc.games = [0, 0];
-    const need = S.bestOf === 3 ? 2 : 1;
+    const need = Math.ceil(S.bestOf / 2); // best of 1, 3 or 5 sets
     return sc.setsWon[w] >= need ? 'match' : 'set';
   }
 
