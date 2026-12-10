@@ -41,6 +41,123 @@ window.CourtsideCareer = (() => {
   // ATP Finals: 200 points per round-robin win, 400 for the semifinal, 500 for the final.
   const FINALS = { rrPts: 200, sfPts: 400, fPts: 500, entryCash: 330000, rrCash: 400000, sfCash: 1200000, fCash: 2500000 };
 
+  // ---------- Sponsors ----------
+  // Your status grows with your best ranking and your titles; each status level
+  // unlocks bigger brands. Deals last two seasons and pay out every week.
+  const SLOTS = [['racket', 'Racket'], ['apparel', 'Clothing'], ['shoes', 'Shoes'], ['watch', 'Watch'], ['drink', 'Drinks'], ['car', 'Car']];
+  // min = status level needed, base = yearly fee at that level, col = brand colour
+  const BRANDS = [
+    { id: 'head', name: 'Head', slot: 'racket', min: 1, base: 40000, col: '#111827', racket: 'Head' },
+    { id: 'yonex', name: 'Yonex', slot: 'racket', min: 1, base: 40000, col: '#1a8fd6', racket: 'Yonex' },
+    { id: 'babolat', name: 'Babolat', slot: 'racket', min: 1, base: 45000, col: '#f6d31a', racket: 'Babolat' },
+    { id: 'wilson', name: 'Wilson', slot: 'racket', min: 1, base: 45000, col: '#d6203a', racket: 'Wilson' },
+    { id: 'lotto', name: 'Lotto', slot: 'apparel', min: 1, base: 60000, col: '#1d4ed8' },
+    { id: 'fila', name: 'Fila', slot: 'apparel', min: 1, base: 80000, col: '#1e3a8a' },
+    { id: 'lacoste', name: 'Lacoste', slot: 'apparel', min: 2, base: 300000, col: '#15803d' },
+    { id: 'asics-a', name: 'Asics', slot: 'apparel', min: 2, base: 260000, col: '#1e40af' },
+    { id: 'adidas-a', name: 'Adidas', slot: 'apparel', min: 3, base: 900000, col: '#111827' },
+    { id: 'nike-a', name: 'Nike', slot: 'apparel', min: 4, base: 2600000, col: '#111827' },
+    { id: 'uniqlo', name: 'Uniqlo', slot: 'apparel', min: 5, base: 6000000, col: '#dc2626' },
+    { id: 'kswiss', name: 'K-Swiss', slot: 'shoes', min: 1, base: 40000, col: '#1e3a8a' },
+    { id: 'asics-s', name: 'Asics', slot: 'shoes', min: 2, base: 150000, col: '#1e40af' },
+    { id: 'nb', name: 'New Balance', slot: 'shoes', min: 2, base: 200000, col: '#b91c1c' },
+    { id: 'adidas-s', name: 'Adidas', slot: 'shoes', min: 3, base: 500000, col: '#111827' },
+    { id: 'on', name: 'On', slot: 'shoes', min: 4, base: 1300000, col: '#111827' },
+    { id: 'nike-s', name: 'Nike', slot: 'shoes', min: 5, base: 2200000, col: '#f97316' },
+    { id: 'tissot', name: 'Tissot', slot: 'watch', min: 2, base: 120000, col: '#64748b' },
+    { id: 'longines', name: 'Longines', slot: 'watch', min: 3, base: 400000, col: '#1e3a8a' },
+    { id: 'tag', name: 'TAG Heuer', slot: 'watch', min: 4, base: 1100000, col: '#b91c1c' },
+    { id: 'rolex', name: 'Rolex', slot: 'watch', min: 5, base: 3500000, col: '#15803d' },
+    { id: 'evian', name: 'Evian', slot: 'drink', min: 2, base: 100000, col: '#ec4899' },
+    { id: 'lavazza', name: 'Lavazza', slot: 'drink', min: 3, base: 300000, col: '#1e3a8a' },
+    { id: 'redbull', name: 'Red Bull', slot: 'drink', min: 4, base: 900000, col: '#dc2626' },
+    { id: 'kia', name: 'Kia', slot: 'car', min: 2, base: 150000, col: '#111827' },
+    { id: 'peugeot', name: 'Peugeot', slot: 'car', min: 3, base: 350000, col: '#1e3a8a' },
+    { id: 'mercedes', name: 'Mercedes-Benz', slot: 'car', min: 4, base: 1100000, col: '#64748b' },
+    { id: 'lexus', name: 'Lexus', slot: 'car', min: 5, base: 2200000, col: '#111827' },
+  ];
+  // next = how to reach the following level
+  const LEVELS = [
+    { name: 'Newcomer', next: 'Reach the top 300 or win any title.' },
+    { name: 'Rising player', next: 'Reach the top 100, win an ATP 250 or win 3 titles.' },
+    { name: 'Tour regular', next: 'Reach the top 30, win an ATP 500 or win 5 titles.' },
+    { name: 'Contender', next: 'Reach the top 10, win a Masters 1000 or an Olympic medal.' },
+    { name: 'Star', next: 'Win a Grand Slam, the ATP Finals or Olympic gold, or reach world #1.' },
+    { name: 'Superstar', next: '' },
+  ];
+  const DEAL_SEASONS = 2;
+  const brand = (id) => BRANDS.find((b) => b.id === id);
+
+  function starLevel() {
+    const pl = save.player, best = pl.bestRank;
+    const has = (tier) => pl.titles.some((x) => x.tier === tier);
+    const n = pl.titles.length, medals = pl.medals || [];
+    if (has('gs') || has('finals') || best <= 1 || medals.some((m) => m.medal === 'gold')) return 5;
+    if (best <= 10 || has('m1000') || medals.length) return 4;
+    if (best <= 30 || has('atp500') || n >= 5) return 3;
+    if (best <= 100 || has('atp250') || n >= 3) return 2;
+    if (best <= 300 || n >= 1) return 1;
+    return 0;
+  }
+  // A brand pays more the further above its entry level you are.
+  const dealValue = (b, L) => Math.round((b.base * Math.pow(1.6, Math.max(0, L - b.min))) / 1000) * 1000;
+  function sponsors() {
+    if (!save.sponsors) save.sponsors = { deals: {}, earned: 0, notes: [] };
+    return save.sponsors;
+  }
+  const yearlySponsorIncome = () => Object.values(sponsors().deals).reduce((a, d) => a + d.value, 0);
+
+  function signDeal(id) {
+    const b = brand(id), L = starLevel(), sp = sponsors();
+    if (!b || L < b.min) return;
+    sp.deals[b.slot] = { brand: b.id, value: dealValue(b, L), weeksLeft: DEAL_SEASONS * WEEKS };
+    // a racket deal means playing that brand's frame
+    if (b.racket) {
+      const pl = save.player;
+      if (Looks.racketModel(pl.look).brand !== b.racket) {
+        const m = Looks.RACKET_MODELS.find((x) => x.brand === b.racket);
+        pl.look.racketModel = m.id;
+        pl.look.racket = m.frame;
+      }
+    }
+    sp.notes = [`You signed with ${b.name}: ${money(sp.deals[b.slot].value)} a season for ${DEAL_SEASONS} seasons.`];
+    persist();
+    renderHub();
+  }
+
+  // Weekly payments; deals run out after two seasons.
+  function payDeals() {
+    const sp = sponsors(), pl = save.player;
+    Object.entries(sp.deals).forEach(([slot, d]) => {
+      const pay = Math.round(d.value / WEEKS);
+      pl.money += pay;
+      sp.earned += pay;
+      d.weeksLeft -= 1;
+      if (d.weeksLeft <= 0) {
+        delete sp.deals[slot];
+        sp.notes.push(`Your ${brand(d.brand).name} deal has ended. Sign a new one below.`);
+      }
+    });
+  }
+
+  // Your look with your clothing and shoe sponsors on it, for matches and portraits.
+  function myLook() {
+    const pl = save.player, d = sponsors().deals;
+    const sponsor = {};
+    if (d.apparel) { const b = brand(d.apparel.brand); sponsor.apparel = { name: b.name, col: b.col }; }
+    if (d.shoes) { const b = brand(d.shoes.brand); sponsor.shoes = { name: b.name, col: b.col }; }
+    return { ...pl.look, sponsor };
+  }
+  // Good players on the tour are sponsored too.
+  function oppSponsor(oppId, oppRank) {
+    const L = oppRank <= 3 ? 5 : oppRank <= 10 ? 4 : oppRank <= 30 ? 3 : oppRank <= 100 ? 2 : oppRank <= 300 ? 1 : 0;
+    if (!L) return {};
+    const rng = Looks.seeded(oppId * 7 + 3);
+    const pickB = (slot) => { const opts = BRANDS.filter((b) => b.slot === slot && b.min <= L); return opts[Math.floor(rng() * opts.length)]; };
+    const a = pickB('apparel'), sh = pickB('shoes');
+    return { apparel: a && { name: a.name, col: a.col }, shoes: sh && { name: sh.name, col: sh.col } };
+  }
+
   // ---------- The season, week by week ----------
   // [name, category, surface, city]
   const CAL = [
@@ -261,6 +378,7 @@ window.CourtsideCareer = (() => {
   }
 
   function advanceWeek() {
+    payDeals();
     save.week += 1;
     save.ladder.forEach((p) => { p.pts = Math.max(20, Math.round(p.pts * (0.975 + Math.random() * 0.05))); });
     if (save.week >= WEEKS) {
@@ -287,7 +405,7 @@ window.CourtsideCareer = (() => {
   function playMatch() {
     const cur = save.current, pl = save.player;
     const { opp, oppRank, skill } = opponentInfo();
-    const oppLook = { ...opp.look };
+    const oppLook = { ...opp.look, sponsor: oppSponsor(currentOpponent(), oppRank) };
     if (oppLook.shirt === pl.look.shirt) oppLook.shirt = pl.look.shirt === '#ef4444' ? '#f8fafc' : '#ef4444';
     const myShort = pl.name.length <= 12 ? pl.name : pl.name.split(' ').slice(-1)[0];
     const myCall = pl.name.split(' ').slice(-1)[0];
@@ -299,7 +417,7 @@ window.CourtsideCareer = (() => {
       setGames: save.settings.setGames,
       bestOf: bestOfFor(cur),
       names: { short: [myShort, opp.last], call: [myCall, opp.last] },
-      looks: [pl.look, oppLook],
+      looks: [myLook(), oppLook],
       attr: pl.attr,
       title: `${cur.name} · ${matchLabel(cur)}`,
       isFinal: ['Final', 'Gold medal match'].includes(matchLabel(cur)),
@@ -331,6 +449,7 @@ window.CourtsideCareer = (() => {
     const cur = save.current, t = TIERS[cur.tier], pl = save.player;
     const label = matchLabel(cur);
     const rankBefore = myRank();
+    const levelBefore = starLevel();
     pl.history.unshift({ event: cur.name, round: label, opp: opp.name, oppRank, score: res.setLine, won: res.won, retired: res.retired, sim: !!res.simulated, year: year() });
     pl.history = pl.history.slice(0, 12);
     if (res.won) { pl.wins += 1; pl.sp += 2; } else { pl.losses += 1; pl.sp += 1; }
@@ -391,6 +510,9 @@ window.CourtsideCareer = (() => {
         pl.titles.unshift({ name: cur.name, tier: cur.tier, year: year(), surface: cur.surface });
         pl.sp += 3;
         lines.push('+3 bonus skill points for the title');
+        // sponsors pay a bonus when you win a title: 10% of each deal's yearly fee
+        const bonus = Math.round(yearlySponsorIncome() * 0.1);
+        if (bonus) { pl.money += bonus; sponsors().earned += bonus; lines.push(`+${money(bonus)} sponsor title bonuses`); }
       }
       if (finish.medal) pl.medals.unshift({ medal: finish.medal, year: year(), city: cur.city });
       save.current = null;
@@ -399,6 +521,13 @@ window.CourtsideCareer = (() => {
     recomputePoints();
     const rankAfter = myRank();
     pl.bestRank = Math.min(pl.bestRank, rankAfter);
+    const levelAfter = starLevel();
+    if (levelAfter > levelBefore) {
+      const fresh = BRANDS.filter((b) => b.min > levelBefore && b.min <= levelAfter).map((b) => b.name);
+      const uniq = [...new Set(fresh)];
+      lines.push(`⭐ New status: ${LEVELS[levelAfter].name}!${uniq.length ? ` New sponsors want to sign you: ${uniq.join(', ')}.` : ' Your sponsors will pay you more.'}`);
+      sponsors().notes = [`Your status went up to ${LEVELS[levelAfter].name}. Check out the new offers.`];
+    }
     persist();
     const rankLine = finish ? `ATP ranking: #${rankBefore} → <b>#${rankAfter}</b>${rankAfter < rankBefore ? ' ▲' : rankAfter > rankBefore ? ' ▼' : ''}` : '';
     const showResult = () => renderResult(res, headline, lines, rankLine);
@@ -411,7 +540,7 @@ window.CourtsideCareer = (() => {
   const MEDAL_COL = { gold: '#f5c542', silver: '#cbd5e1', bronze: '#c47a3d' };
   function ceremonyFor(cur, t, res, opp, finish) {
     const pl = save.player;
-    const me = { look: pl.look, name: pl.name };
+    const me = { look: myLook(), name: pl.name };
     const them = { look: opp.look, name: opp.name };
     const used = new Set(cur.opps);
     const someoneElse = (lo, hi) => {
@@ -514,7 +643,9 @@ window.CourtsideCareer = (() => {
           <div class="cr-section">Kit</div>
           ${row('Shirt', sw('shirt', Looks.SHIRTS))}
           ${row('Shorts', sw('shorts', Looks.SHORTS))}
-          ${row('Racket', sw('racket', Looks.RACKETS))}
+          ${row('Racket', `<div class="racket-pick" id="cr-racket">${Looks.RACKET_MODELS.map((m) =>
+            `<button class="racket-opt${Looks.racketModel(draft.look).id === m.id ? ' on' : ''}" data-id="${m.id}">` +
+            `<i style="background:${m.frame};box-shadow:inset 0 0 0 3px ${m.accent}"></i><span><b>${m.brand}</b> ${m.model}</span></button>`).join('')}</div>`)}
 
           <div class="cr-section">Matches</div>
           ${row('Set length', seg('setGames', [[4, 'Quick sets (to 4)'], [6, 'Full sets (to 6)']], draft.setGames, 'draft'))}
@@ -556,6 +687,15 @@ window.CourtsideCareer = (() => {
       $$('button', box).forEach((x) => x.classList.toggle('on', x === b));
       redraw();
     }));
+    $('#cr-racket').addEventListener('click', (e) => {
+      const b = e.target.closest('.racket-opt');
+      if (!b) return;
+      const m = Looks.RACKET_MODELS.find((x) => x.id === b.dataset.id);
+      draft.look.racketModel = m.id;
+      draft.look.racket = m.frame;
+      $$('.racket-opt').forEach((x) => x.classList.toggle('on', x === b));
+      redraw();
+    });
     $('#cr-random').addEventListener('click', () => {
       draft.look = Looks.randomLook();
       renderCreator();
@@ -717,7 +857,9 @@ window.CourtsideCareer = (() => {
             <div><span>ATP rank</span><b>#${rank}</b></div>
             <div><span>Best rank</span><b>#${pl.bestRank}</b></div>
             <div><span>Points (52 wks)</span><b>${pl.points.toLocaleString('en-US')}</b></div>
-            <div><span>Prize money</span><b>${money(pl.money)}</b></div>
+            <div><span>Earnings</span><b>${money(pl.money)}</b></div>
+            <div><span>Sponsors / season</span><b>${money(yearlySponsorIncome())}</b></div>
+            <div><span>Status</span><b>${LEVELS[starLevel()].name}</b></div>
             <div><span>Win–loss</span><b>${pl.wins}–${pl.losses}</b></div>
             <div><span>Titles</span><b>${pl.titles.length}</b></div>
             <div><span>Grand Slams</span><b>${count('gs')}</b></div>
@@ -726,6 +868,7 @@ window.CourtsideCareer = (() => {
         </section>
         <section class="card">${main}</section>
       </div>
+      ${sponsorCard()}
       <section class="card">
         <div class="card-head"><h3>Training</h3><span class="sp">${pl.sp} skill point${pl.sp === 1 ? '' : 's'} to spend</span></div>
         <p class="muted small-print">Each point adds +2. You earn points by playing: 2 per win, 1 per loss, 3 extra per title.</p>
@@ -740,19 +883,20 @@ window.CourtsideCareer = (() => {
         <button class="ghost danger small" id="retire-btn">Retire and delete career</button>
       </div>`;
     migratedNote = false;
+    sponsors().notes = []; // shown once
     show();
     wireHome();
 
     requestAnimationFrame(() => {
       // the hub may already have been replaced (e.g. by a simulated result)
       if (!$('#me-portrait')) return;
-      portraitCanvas($('#me-portrait'), pl.look);
+      portraitCanvas($('#me-portrait'), myLook());
       if (save.current && $('#opp-portrait')) {
         const opp = profile(currentOpponent());
         portraitCanvas($('#opp-portrait'), opp.look);
-        Game.setIdleLooks(pl.look, opp.look);
+        Game.setIdleLooks(myLook(), opp.look);
       } else {
-        Game.setIdleLooks(pl.look, Looks.randomLook(Looks.seeded(save.week + 99)));
+        Game.setIdleLooks(myLook(), Looks.randomLook(Looks.seeded(save.week + 99)));
       }
     });
 
@@ -761,6 +905,15 @@ window.CourtsideCareer = (() => {
     const sim = $('#sim-btn');
     if (sim) sim.addEventListener('click', simulateMatch);
     $$('[data-enter]', panel()).forEach((b) => b.addEventListener('click', () => enterEvent(weekEvents()[+b.dataset.enter])));
+    $$('[data-sign]', panel()).forEach((b) => b.addEventListener('click', () => signDeal(b.dataset.sign)));
+    $$('#hub-racket .racket-opt', panel()).forEach((b) => b.addEventListener('click', () => {
+      if (b.disabled) return;
+      const m = Looks.RACKET_MODELS.find((x) => x.id === b.dataset.id);
+      pl.look.racketModel = m.id;
+      pl.look.racket = m.frame;
+      persist();
+      renderHub();
+    }));
     const rest = $('#rest-btn');
     if (rest) rest.addEventListener('click', () => { advanceWeek(); persist(); renderHub(); });
     $$('[data-train]', panel()).forEach((b) => b.addEventListener('click', () => {
@@ -781,6 +934,39 @@ window.CourtsideCareer = (() => {
       updateHomeButton();
       Game.showPanel('home-panel');
     });
+  }
+
+  // Sponsors: your status, your deals, offers you can sign, and your racket.
+  function sponsorCard() {
+    const L = starLevel(), sp = sponsors(), pl = save.player;
+    const slots = SLOTS.map(([slot, label]) => {
+      const d = sp.deals[slot];
+      const cur = d
+        ? `<div class="deal-now"><i style="background:${brand(d.brand).col}"></i><b>${esc(brand(d.brand).name)}</b>
+            <span>${money(d.value)}/season · ${Math.ceil(d.weeksLeft / WEEKS * 10) / 10} seasons left</span></div>`
+        : '<div class="deal-now none">No deal</div>';
+      const offers = BRANDS.filter((b) => b.slot === slot && (!d || d.brand !== b.id)).map((b) => (L >= b.min
+        ? `<button class="offer" data-sign="${b.id}" title="Sign a ${DEAL_SEASONS}-season deal${d ? ` (ends your ${esc(brand(d.brand).name)} deal)` : ''}"><i style="background:${b.col}"></i>${esc(b.name)} <span>${money(dealValue(b, L))}/season</span></button>`
+        : `<span class="offer locked" title="Needs status: ${LEVELS[b.min].name}">🔒 ${esc(b.name)} <span>${LEVELS[b.min].name}</span></span>`)).join('');
+      return `<div class="spon-slot"><div class="spon-label">${label}</div>${cur}<div class="offers">${offers}</div></div>`;
+    }).join('');
+    const rd = sp.deals.racket && brand(sp.deals.racket.brand);
+    const cur = Looks.racketModel(pl.look);
+    const rackets = Looks.RACKET_MODELS.map((m) => {
+      const off = rd && m.brand !== rd.racket;
+      return `<button class="racket-opt${m.id === cur.id ? ' on' : ''}" data-id="${m.id}" ${off ? `disabled title="You're signed with ${esc(rd.name)}"` : ''}>` +
+        `<i style="background:${m.frame};box-shadow:inset 0 0 0 3px ${m.accent}"></i><span><b>${m.brand}</b> ${m.model}</span></button>`;
+    }).join('');
+    return `
+      <section class="card sponsors">
+        <div class="card-head"><h3>Sponsors</h3><span class="star-badge">${'★'.repeat(L)}${'☆'.repeat(5 - L)} ${LEVELS[L].name}</span></div>
+        <p class="muted small-print">${L < 5 ? `Next status: <b>${LEVELS[L + 1].name}</b>. ${LEVELS[L].next}` : 'You are a superstar: every brand wants you.'}
+          Deals last ${DEAL_SEASONS} seasons and pay every week, plus a bonus of 10% of their yearly fee when you win a title. Sponsors have paid you ${money(sp.earned)} so far.</p>
+        ${sp.notes.length ? `<div class="welcome">${sp.notes.map(esc).join('<br>')}</div>` : ''}
+        <div class="spon-grid">${slots}</div>
+        <div class="cr-section">Your racket${rd ? ` <span class="muted">(${esc(rd.name)} deal)</span>` : ''}</div>
+        <div class="racket-pick" id="hub-racket">${rackets}</div>
+      </section>`;
   }
 
   function renderResult(res, headline, lines, rankLine) {

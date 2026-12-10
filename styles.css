@@ -364,6 +364,35 @@ canvas#court {
 .cr-hint { margin: 0 0 4px 130px; color: var(--muted); font-size: 12.5px; }
 .cr-error { color: var(--bad); min-height: 1.2em; margin: 10px 0 6px; font-weight: 600; }
 .swatches { display: flex; flex-wrap: wrap; gap: 6px; }
+.racket-pick { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 6px; }
+.racket-opt {
+  display: flex; align-items: center; gap: 8px; text-align: left;
+  padding: 6px 8px; border-radius: 8px; cursor: pointer; font-size: 12.5px;
+  background: var(--panel-2); border: 1px solid var(--line); color: var(--muted);
+}
+.racket-opt b { color: var(--text); }
+.racket-opt i { flex: none; width: 14px; height: 20px; border-radius: 50%; }
+.racket-opt:hover { border-color: #3d6491; }
+.racket-opt.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.racket-opt:disabled { opacity: .35; cursor: not-allowed; }
+.star-badge { color: #facc15; font-weight: 800; font-size: 14px; letter-spacing: .5px; }
+.spon-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 10px; margin: 10px 0 14px; }
+.spon-slot { background: #0f1b2a; border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+.spon-label { font-size: 11px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); font-weight: 700; }
+.deal-now { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.deal-now b { font-size: 15px; }
+.deal-now span { color: var(--good); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.deal-now.none { color: var(--muted); font-style: italic; font-size: 13px; }
+.deal-now i, .offer i { width: 10px; height: 10px; border-radius: 3px; flex: none; display: inline-block; border: 1px solid rgba(255,255,255,.4); }
+.offers { display: flex; flex-wrap: wrap; gap: 6px; }
+.offer {
+  display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px;
+  padding: 4px 9px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel-2);
+}
+button.offer { cursor: pointer; font-weight: 700; }
+button.offer:hover { border-color: var(--accent); }
+.offer span { color: var(--muted); font-weight: 500; font-variant-numeric: tabular-nums; }
+.offer.locked { opacity: .55; }
 .swatch-btn {
   width: 26px; height: 26px; border-radius: 50%; cursor: pointer;
   border: 2px solid rgba(255,255,255,.15); padding: 0;

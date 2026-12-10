@@ -1627,6 +1627,29 @@
     ctx.fillText(sv ? `${Math.round(sv.kmh * 0.621)} mph` : '', cx, tl.y + hgt * 0.94);
   }
 
+  // ---------- Faces ----------
+  // You normally have your back to the camera; you turn round to celebrate,
+  // so the close-up shows your face like a TV shot would.
+  function facesCamera(e) {
+    const k = e.cel && e.cel.kind;
+    return !!k && !(e.swing > 0) && ['point', 'game', 'set', 'match'].includes(k) && !(k === 'point' && e.cel.t > 1.6);
+  }
+
+  // Expression for the face: roaring after big points, smiling with silverware.
+  function faceExpr(e) {
+    const c = e.cel;
+    if (!c) return 'neutral';
+    switch (c.kind) {
+      case 'point': return c.t < 1.3 ? 'shout' : 'neutral';
+      case 'game': case 'set': return 'shout';
+      case 'match': return c.t < 2.4 ? 'shout' : 'smile';
+      case 'sad': return 'sad';
+      case 'trophy': case 'medal': case 'clap': case 'shake': return 'smile';
+      case 'plate': return 'neutral';
+      default: return 'neutral';
+    }
+  }
+
   // ---------- Celebrations ----------
   const SHOUTS = ['COME ON!', 'VAMOS!', "LET'S GO!", 'ALLEZ!', 'YESSS!', 'C’MON!'];
   const CONFETTI_COLS = ['#facc15', '#f8fafc', '#ef4444', '#3b82f6', '#22c55e', '#ec4899', '#f97316'];
@@ -1940,7 +1963,9 @@
     if (!e) return { x: W / 2, y: H / 2, z: 1 };
     const g = proj(e.x, e.y, 0);
     const f = proj(e.x, e.y, lift);
-    const z = clamp((H * 0.5 * tight) / (1.9 * g.s), 1, 2.8);
+    // the far player is small on screen, so their close-ups can go in further to show the face
+    const maxZ = e === A && (S.mode === 'pointOver' || S.mode === 'over') ? 3.6 : 2.8;
+    const z = clamp((H * 0.5 * tight) / (1.9 * g.s), 1, maxZ);
     return { x: f.x, y: f.y, z };
   }
 
@@ -2296,8 +2321,9 @@
       ctx.strokeStyle = outline; ctx.lineWidth = Math.max(0.6, 0.01 * s); ctx.stroke();
       ctx.fillStyle = '#9ca3af';
       ctx.fillRect(sx - 0.07 * s, sy + 0.035 * s, 0.14 * s, 0.025 * s); // sole
-      ctx.fillStyle = lk.racket;
-      ctx.fillRect(sx - 0.05 * s, sy - 0.005 * s, 0.1 * s, 0.018 * s); // stripe
+      // stripe in the shoe sponsor's colour
+      ctx.fillStyle = (lk.sponsor && lk.sponsor.shoes && lk.sponsor.shoes.col) || lk.racket;
+      ctx.fillRect(sx - 0.05 * s, sy - 0.005 * s, 0.1 * s, 0.018 * s);
     });
 
     // ----- shorts -----
@@ -2325,12 +2351,15 @@
 
     if (pose && pose.racketDown) {
       // racket dropped on the court beside the player
+      const rm = Looks.racketModel(lk);
       const r0 = P(racketSide(e) * 0.45, 0), r1 = P(racketSide(e) * 0.95, 0.0);
-      ctx.strokeStyle = '#1f2937';
+      ctx.strokeStyle = rm.grip;
       ctx.lineWidth = Math.max(1.5, 0.035 * s);
-      ctx.beginPath(); ctx.moveTo(r0.x, r0.y); ctx.lineTo(lerp(r0.x, r1.x, 0.45), r0.y); ctx.stroke();
-      ctx.strokeStyle = lk.racket;
-      ctx.beginPath(); ctx.ellipse(lerp(r0.x, r1.x, 0.75), r0.y, 0.17 * s, 0.06 * s, 0, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(r0.x, r0.y); ctx.lineTo(lerp(r0.x, r1.x, 0.3), r0.y); ctx.stroke();
+      ctx.strokeStyle = rm.frame;
+      ctx.beginPath(); ctx.moveTo(lerp(r0.x, r1.x, 0.3), r0.y); ctx.lineTo(lerp(r0.x, r1.x, 0.5), r0.y); ctx.stroke();
+      ctx.fillStyle = 'rgba(255,255,255,.2)';
+      ctx.beginPath(); ctx.ellipse(lerp(r0.x, r1.x, 0.75), r0.y, 0.17 * s, 0.06 * s, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
     }
 
     // ----- arms (computed now, drawn around the torso) -----
@@ -2439,29 +2468,30 @@
       ctx.quadraticCurveTo(T(0.07, shH - 0.2).x, T(0.07, shH - 0.2).y, T(0.1, shH - 0.27).x, T(0.1, shH - 0.27).y);
       ctx.stroke();
     }
+    // clothing sponsor: name on the chest, or small across the upper back
+    const ap = lk.sponsor && lk.sponsor.apparel;
+    if (ap && s > 28) {
+      const at = isAI ? T(-sgn * 0.09, shH - 0.12) : T(0, shH - 0.1);
+      ctx.save();
+      ctx.font = `800 ${(isAI ? 0.05 : 0.045) * s}px system-ui, sans-serif`;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = Looks.textOn(lk.shirt, ap.col);
+      ctx.fillText(ap.name.toUpperCase(), at.x, at.y);
+      ctx.restore();
+    }
 
     if (!offBehind) drawArm(A2, lk.wrist === 'both');
 
     // head: you are seen from behind, the opponent faces the camera
     const head = pose && pose.headDrop ? T(0, shH + 0.15) : pose && pose.headBack ? T(0, shH + 0.23) : T(0, shH + 0.21);
-    if (isAI) Looks.drawHeadFrontSmall(ctx, lk, head.x, head.y, 0.125 * s);
+    if (isAI) Looks.drawHeadFrontSmall(ctx, lk, head.x, head.y, 0.125 * s, faceExpr(e));
     else Looks.drawHeadBack(ctx, lk, head.x, head.y, 0.125 * s);
 
     if (pose && pose.noRacket) {
       if (pose.offRacket) {
         // racket held loosely in the other hand, head pointing down
-        const h2 = A2.hand, rl = 0.68 * s, tilt = -sgn * 0.25;
-        const nk = { x: h2.x + Math.sin(tilt) * rl * 0.45, y: h2.y + Math.cos(tilt) * rl * 0.45 };
-        ctx.lineCap = 'round';
-        ctx.strokeStyle = '#1f2937'; ctx.lineWidth = Math.max(1.5, 0.04 * s);
-        ctx.beginPath(); ctx.moveTo(h2.x, h2.y); ctx.lineTo(nk.x, nk.y); ctx.stroke();
-        ctx.save();
-        ctx.translate(h2.x + Math.sin(tilt) * rl * 0.75, h2.y + Math.cos(tilt) * rl * 0.75);
-        ctx.rotate(-tilt);
-        ctx.beginPath(); ctx.ellipse(0, 0, 0.13 * s, rl * 0.3, 0, 0, Math.PI * 2);
-        ctx.fillStyle = 'rgba(255,255,255,.22)'; ctx.fill();
-        ctx.strokeStyle = lk.racket; ctx.lineWidth = Math.max(1.5, 0.035 * s); ctx.stroke();
-        ctx.restore();
+        // pointing down: angle π turns the racket head toward the court
+        drawRacket(A2.hand, Math.PI + sgn * 0.25, 0.68 * s, s, Looks.racketModel(lk));
         drawArm(A2, lk.wrist === 'both');
       }
       drawArm(A1, lk.wrist !== 'none');
@@ -2498,40 +2528,113 @@
     const rh = A1.hand;
     const neck = { x: rh.x + Math.sin(ang) * len * 0.45, y: rh.y - Math.cos(ang) * len * 0.45 };
     const tip = { x: rh.x + Math.sin(ang) * len, y: rh.y - Math.cos(ang) * len };
-    // grip + throat
-    ctx.lineCap = 'round';
-    ctx.strokeStyle = '#1f2937';
-    ctx.lineWidth = Math.max(1.5, 0.04 * s);
-    ctx.beginPath(); ctx.moveTo(rh.x - Math.sin(ang) * 0.06 * s, rh.y + Math.cos(ang) * 0.06 * s); ctx.lineTo(neck.x, neck.y); ctx.stroke();
+    drawRacket(rh, ang, len, s, Looks.racketModel(lk));
+    drawArm(A1, lk.wrist !== 'none');
+  }
+
+  // A racket held at hand position h, pointing along angle ang (0 = straight up), len = full length in px.
+  // Grip with butt cap, open throat, painted frame with trim and bumper, strings and stencil.
+  function drawRacket(h, ang, len, s, m) {
+    const ux = Math.sin(ang), uy = -Math.cos(ang);  // along the racket, toward the tip
+    const at = (k, side = 0) => ({ x: h.x + ux * len * k - uy * side, y: h.y + uy * len * k + ux * side });
+    const lw = (v) => Math.max(1, v * s);
     ctx.save();
-    ctx.translate((neck.x + tip.x) / 2, (neck.y + tip.y) / 2);
-    ctx.rotate(ang);
-    ctx.beginPath();
-    ctx.ellipse(0, 0, 0.13 * s, len * 0.3, 0, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(255,255,255,.22)';
-    ctx.fill();
-    if (s > 30) {
-      ctx.save();
-      ctx.clip();
-      ctx.strokeStyle = 'rgba(255,255,255,.45)';
-      ctx.lineWidth = 0.6;
+    ctx.lineCap = 'round';
+    // handle: grip wrap, then the frame colour up the shaft
+    const butt = at(-0.1), gripTop = at(0.12), shaft = at(0.3);
+    ctx.strokeStyle = m.grip;
+    ctx.lineWidth = lw(0.042);
+    ctx.beginPath(); ctx.moveTo(butt.x, butt.y); ctx.lineTo(gripTop.x, gripTop.y); ctx.stroke();
+    if (s > 40) {
+      // grip tape spiral
+      ctx.strokeStyle = 'rgba(255,255,255,.18)';
+      ctx.lineWidth = lw(0.008);
       ctx.beginPath();
-      for (let i = -3; i <= 3; i++) {
-        ctx.moveTo(i * 0.035 * s, -len * 0.3); ctx.lineTo(i * 0.035 * s, len * 0.3);
-      }
-      for (let i = -5; i <= 5; i++) {
-        ctx.moveTo(-0.13 * s, i * len * 0.05); ctx.lineTo(0.13 * s, i * len * 0.05);
+      for (let k = -0.08; k < 0.1; k += 0.035) {
+        const a = at(k, -0.02 * s), b = at(k + 0.025, 0.02 * s);
+        ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y);
       }
       ctx.stroke();
+    }
+    ctx.strokeStyle = m.accent;
+    ctx.lineWidth = lw(0.05);
+    ctx.beginPath(); const bc = at(-0.11); ctx.moveTo(bc.x, bc.y); ctx.lineTo(butt.x, butt.y); ctx.stroke(); // butt cap
+    ctx.strokeStyle = m.frame;
+    ctx.lineWidth = lw(0.036);
+    ctx.beginPath(); ctx.moveTo(gripTop.x, gripTop.y); ctx.lineTo(shaft.x, shaft.y); ctx.stroke();
+    // open throat: two arms from the shaft out to the head
+    const hc = at(0.7);                          // centre of the head
+    const hw = 0.13 * s, hl = len * 0.3;         // head half-width and half-length
+    const armL = at(0.47, -hw * 0.82), armR = at(0.47, hw * 0.82);
+    ctx.lineWidth = lw(0.03);
+    ctx.beginPath();
+    ctx.moveTo(shaft.x, shaft.y); ctx.lineTo(armL.x, armL.y);
+    ctx.moveTo(shaft.x, shaft.y); ctx.lineTo(armR.x, armR.y);
+    ctx.stroke();
+    // throat bridge in the trim colour
+    const brL = at(0.43, -hw * 0.55), brR = at(0.43, hw * 0.55);
+    ctx.strokeStyle = m.accent;
+    ctx.lineWidth = lw(0.022);
+    ctx.beginPath(); ctx.moveTo(brL.x, brL.y); ctx.lineTo(brR.x, brR.y); ctx.stroke();
+
+    ctx.translate(hc.x, hc.y);
+    ctx.rotate(ang);
+    // string bed
+    ctx.beginPath();
+    ctx.ellipse(0, 0, hw, hl, 0, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255,255,255,.16)';
+    ctx.fill();
+    if (s > 26) {
+      ctx.save();
+      ctx.clip();
+      ctx.strokeStyle = m.strings;
+      ctx.globalAlpha = 0.75;
+      ctx.lineWidth = Math.max(0.5, 0.006 * s);
+      ctx.beginPath();
+      const mains = s > 70 ? 16 : 8, crosses = s > 70 ? 19 : 10;
+      for (let i = 0; i < mains; i++) { const x = -hw + (i + 0.5) * (2 * hw / mains); ctx.moveTo(x, -hl); ctx.lineTo(x, hl); }
+      for (let i = 0; i < crosses; i++) { const y = -hl + (i + 0.5) * (2 * hl / crosses); ctx.moveTo(-hw, y); ctx.lineTo(hw, y); }
+      ctx.stroke();
+      // the brand's stencil letter painted on the strings
+      if (s > 45) {
+        ctx.globalAlpha = 0.85;
+        ctx.fillStyle = m.markCol;
+        ctx.font = `900 ${hl * 0.85}px system-ui, sans-serif`;
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(m.mark, 0, hl * 0.02);
+      }
       ctx.restore();
     }
-    ctx.beginPath();
-    ctx.ellipse(0, 0, 0.13 * s, len * 0.3, 0, 0, Math.PI * 2);
-    ctx.strokeStyle = lk.racket;
-    ctx.lineWidth = Math.max(1.5, 0.035 * s);
-    ctx.stroke();
+    // frame hoop: main colour, trim on the shoulders, darker bumper guard at the tip
+    ctx.lineWidth = lw(0.034);
+    ctx.strokeStyle = m.frame;
+    ctx.beginPath(); ctx.ellipse(0, 0, hw, hl, 0, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = m.accent;
+    ctx.lineWidth = lw(0.02);
+    ctx.beginPath(); ctx.ellipse(0, 0, hw, hl, 0, Math.PI * 0.12, Math.PI * 0.36); ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(0, 0, hw, hl, 0, Math.PI * 0.64, Math.PI * 0.88); ctx.stroke();
+    ctx.strokeStyle = Looks.shade(m.accent === '#f8fafc' ? m.frame : m.accent, -0.2);
+    ctx.lineWidth = lw(0.04);
+    ctx.beginPath(); ctx.ellipse(0, 0, hw, hl, 0, Math.PI * 1.36, Math.PI * 1.64); ctx.stroke();
+    // a thin highlight along the frame
+    if (s > 35) {
+      ctx.strokeStyle = 'rgba(255,255,255,.35)';
+      ctx.lineWidth = lw(0.006);
+      ctx.beginPath(); ctx.ellipse(0, 0, hw * 1.02, hl * 1.01, 0, Math.PI * 0.95, Math.PI * 1.3); ctx.stroke();
+    }
     ctx.restore();
-    drawArm(A1, lk.wrist !== 'none');
+    // brand name on the shaft in close-ups
+    if (s > 90) {
+      const mid = at(0.215);
+      ctx.save();
+      ctx.translate(mid.x, mid.y);
+      ctx.rotate(ang - Math.PI / 2);
+      ctx.fillStyle = m.accent === m.frame ? '#fff' : m.accent;
+      ctx.font = `800 ${0.024 * s}px system-ui, sans-serif`;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(m.brand.toUpperCase(), 0, 0);
+      ctx.restore();
+    }
   }
 
   function roundRect(x, y, w, h, r) {
@@ -2791,7 +2894,7 @@
     // painter's order: far → near
     const items = [
       { y: A.y, fn: () => drawPlayer(A, true) },
-      { y: P.y, fn: () => drawPlayer(P, S.mode === 'ceremony') },
+      { y: P.y, fn: () => drawPlayer(P, S.mode === 'ceremony' || facesCamera(P)) },
       { y: HALF, fn: drawNet },
       { y: S.ball.y + 0.01, fn: drawBall },
       { y: HALF - 0.01, fn: drawUmpire },
