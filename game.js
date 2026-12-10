@@ -101,6 +101,10 @@
     ts: 1.15, skill: 0.6, setGames: 4, bestOf: 1,
     surf: SURFACES.hard,
     umpire: { x: -(DW + 1.5), y: HALF, say: null },
+    cam: { x: W / 2, y: H / 2, z: 1 }, // broadcast camera: focus point (screen px) and zoom
+    confetti: [],
+    cer: null, // trophy ceremony in progress
+    pointWinner: null,
     judges: [
       { x: -6.5, y: 1.6 }, { x: 6.5, y: 1.6 },
       { x: -6.6, y: L - 1.6 }, { x: 6.6, y: L - 1.6 },
@@ -529,6 +533,7 @@
       }
     });
     $('#serve-row').classList.toggle('hidden', S.mode !== 'playerServe');
+    updateAimLabels();
     $('#serve-label').textContent = S.serveNum === 1 ? '1st serve' : '2nd serve';
     if (S.mode !== 'playerServe' && !d) timerFill.style.width = '0';
   }
@@ -536,6 +541,15 @@
   function setAim(a) {
     S.aim = a;
     $$('#aim button').forEach((b) => b.classList.toggle('on', b.dataset.aim === a));
+  }
+
+  // Button sub-labels explain where each arrow sends the ball right now.
+  function updateAimLabels() {
+    const serving = S.mode === 'playerServe';
+    const sub = serving
+      ? { left: cap(serveAimWord('left')), center: 'Middle of the box', right: cap(serveAimWord('right')) }
+      : { left: 'Left side', center: 'Middle', right: 'Right side' };
+    $$('#aim button').forEach((b) => { b.querySelector('small').textContent = sub[b.dataset.aim]; });
   }
 
   function updateRally() {
@@ -559,6 +573,8 @@
       S.attr = cfg.attr;
       S.onEnd = cfg.onEnd;
       S.title = cfg.title || '';
+      S.isFinal = !!cfg.isFinal;
+      S.isCareer = true;
     } else {
       const d = DIFFS[S.settings.diff], l = LENGTHS[S.settings.length];
       S.surf = SURFACES[S.settings.surface];
@@ -569,6 +585,8 @@
       S.attr = null;
       S.onEnd = null;
       S.title = '';
+      S.isFinal = false;
+      S.isCareer = false;
     }
     const surfKey = Object.keys(SURFACES).find((k) => SURFACES[k] === S.surf);
     const tag = $('#surface-tag');
@@ -591,6 +609,12 @@
   function showPanel(id) {
     S.mode = 'menu';
     S.timers = []; S.segs = []; S.decision = null;
+    P.serve = A.serve = null;
+    P.cel = A.cel = null;
+    S.handshake = false;
+    S.cer = null;
+    S.confetti = [];
+    $('#ceremony-btn').hidden = true;
     $('#quit-btn').hidden = true;
     updateButtons();
     $('#overlay').classList.remove('hidden');
@@ -599,6 +623,9 @@
   }
 
   function startPoint() {
+    S.pointWinner = null;
+    S.handshake = false;
+    P.cel = A.cel = null;
     S.segs = [];
     S.decision = null;
     S.incoming = null;
@@ -622,7 +649,9 @@
       place(P, deuce ? 2.7 : -2.7, -0.9);
     }
     const s = srv === 0 ? P : A;
-    S.ball = { x: s.x + (srv === 0 ? 0.35 : -0.35), y: s.y, z: 1.0, visible: true };
+    P.serve = A.serve = null;
+    S.ball = { x: s.x - racketSide(s) * 0.22, y: s.y, z: SHOULDER_H - 0.44, visible: true };
+    startServeIdle(s);
     updateRally();
     renderScore();
     const tag = S.score.tiebreak ? 'Tiebreak' : (deuce ? 'Deuce court' : 'Ad court');
@@ -632,7 +661,7 @@
     } else {
       S.mode = 'aiServe';
       say(`${OPP()} to serve${S.serveNum === 2 ? ' (second serve)' : ''}. Get ready to return. (${tag})`);
-      later(950, aiServe);
+      later(1700, aiServe);
     }
     updateButtons();
   }
@@ -645,25 +674,178 @@
     serve(1, kind);
   }
 
+  // ---------- Service motion ----------
+  // Where the toss goes, per serve: flat a little in front of the hitting shoulder,
+  // slice out to the side, kick above and slightly behind the head.
+  const TOSS = {
+    flat:  { dx: 0.16, fwd: 0.32, peak: 0.42, ang: 0.08 },
+    slice: { dx: 0.4,  fwd: 0.24, peak: 0.36, ang: 0.38 },
+    kick:  { dx: -0.04, fwd: 0.02, peak: 0.55, ang: -0.18 },
+  };
+  const SHOULDER_H = 1.42; // standing shoulder height in the drawing (m)
+  const T_RELEASE = 0.62, T_PEAK = 1.05;
+
+  // Server's racket side on screen: you (seen from behind) +1, the CPU (facing you) -1.
+  const racketSide = (e) => (e === P ? 1 : -1);
+
+  // Ball contact point at full stretch: arm straight up, racket head above the hand.
+  function serveContact(e, kind) {
+    const tz = TOSS[kind];
+    const sg = racketSide(e);
+    const handH = SHOULDER_H + 0.07 + 0.5;
+    return {
+      x: e.x + sg * (tz.dx + Math.sin(tz.ang) * 0.49),
+      y: e.y + (e === P ? 1 : -1) * tz.fwd,
+      z: handH + Math.cos(tz.ang) * 0.49,
+    };
+  }
+
+  // Waiting to serve: bounce the ball a couple of times like a real server.
+  function startServeIdle(e) {
+    e.serve = { idle: true, t: 0 };
+    e.side = 'fh';
+  }
+
   function serve(srv, kind) {
+    const e = srv === 0 ? P : A;
+    if (S.mode !== (srv === 0 ? 'playerServe' : 'aiServe')) return;
+    S.mode = 'serving';
+    updateButtons();
+    const tz = TOSS[kind];
+    const c = serveContact(e, kind);
+    const sg = racketSide(e);
+    // toss released from the hand above the head, rises to its peak, drops into the strike zone
+    const rel = { x: e.x + sg * tz.dx * 0.6, y: e.y, z: SHOULDER_H - 0.08 + 0.56 };
+    const peakZ = c.z + tz.peak;
+    const g = 2 * (peakZ - rel.z) / Math.pow(T_PEAK - T_RELEASE, 2);
+    const tC = T_PEAK + Math.sqrt(2 * tz.peak / g);
+    e.serve = { idle: false, t: 0, kind, srv, rel, c, g, peakZ, tC, hit: false };
+    e.side = 'fh';
+    if (srv === 0) say(`Tossing for the ${SERVES[kind].name}…`);
+  }
+
+  function stepServe(e, dt) {
+    const sv = e.serve;
+    sv.t += dt;
+    if (sv.idle) {
+      // dribble: hand at hip height, ball drops to the court and comes back up
+      if (S.mode === 'playerServe' || S.mode === 'aiServe') {
+        const u = (sv.t % 0.75) / 0.75;
+        const hand = SHOULDER_H - 0.44;
+        S.ball.x = e.x - racketSide(e) * 0.22;
+        S.ball.y = e.y;
+        S.ball.z = sv.t > 2.25 ? hand : hand * Math.pow(2 * u - 1, 2);
+        S.ball.visible = true;
+      }
+      return;
+    }
+    const t = sv.t;
+    if (!sv.hit) {
+      if (t < T_RELEASE) {
+        // ball rides up in the tossing hand
+        const ps = servePose(e);
+        const sh = SHOULDER_H - ps.crouch + ps.lift;
+        S.ball.x = e.x + racketSide(e) * ps.th[0];
+        S.ball.y = e.y;
+        S.ball.z = sh + ps.th[1] + 0.04;
+      } else {
+        const tt = t - T_RELEASE;
+        const span = sv.tC - T_RELEASE;
+        S.ball.x = lerp(sv.rel.x, sv.c.x, tt / span);
+        S.ball.y = lerp(sv.rel.y, sv.c.y, tt / span);
+        const v0 = sv.g * (T_PEAK - T_RELEASE);
+        S.ball.z = sv.rel.z + v0 * tt - 0.5 * sv.g * tt * tt;
+      }
+      S.ball.visible = true;
+      if (t >= sv.tC) {
+        sv.hit = true;
+        S.ball = { ...sv.c, visible: true };
+        hitServe(sv.srv, sv.kind, { ...sv.c });
+      }
+    } else if (t > sv.tC + 0.75 || e.swing > 0) {
+      e.serve = null;
+    }
+  }
+
+  const smooth = (k) => { k = clamp(k, 0, 1); return k * k * (3 - 2 * k); };
+
+  // Arm/racket keyframes for the service motion. dx is toward the racket side (×racketSide),
+  // h is relative to shoulder height. Returns the interpolated pose at time t.
+  function servePose(e) {
+    const sv = e.serve;
+    const sg = racketSide(e);
+    if (sv.idle) {
+      const u = (sv.t % 0.75) / 0.75;
+      const dip = sv.t > 2.25 ? 0 : Math.max(0, 1 - Math.abs(u - 0.5) * 4) * 0.06;
+      return { rh: [0.24, -0.42], th: [-0.22, -0.44 - dip], ang: 0.55, crouch: 0.03, lift: 0 };
+    }
+    const tz = TOSS[sv.kind];
+    const tC = sv.tC;
+    const K = [
+      // t, racket hand, toss hand, racket angle, knee bend, jump
+      [0, [0.24, -0.42], [-0.22, -0.44], 0.55, 0.03, 0],
+      [0.32, [0.34, -0.62], [-0.14, -0.6], 2.6, 0.04, 0],
+      [T_RELEASE, [0.42, -0.18], [tz.dx * 0.6, 0.56], 1.95, 0.08, 0],
+      [T_PEAK - 0.04, [0.33, 0.04], [tz.dx * 0.6, 0.58], 0.35, 0.14, 0],
+      [tC - 0.13, [0.22, 0.1], [tz.dx * 0.5, 0.3], 2.95, 0.07, 0.03],
+      [tC, [tz.dx, 0.5], [-0.12, -0.12], tz.ang, 0, 0.07],
+      [tC + 0.28, [-0.26, -0.56], [-0.18, -0.3], -2.3, 0.05, 0.02],
+      [tC + 0.75, [0.2, -0.45], [-0.27, -0.5], 0.9, 0, 0],
+    ];
+    let i = 0;
+    while (i < K.length - 2 && sv.t > K[i + 1][0]) i++;
+    const a = K[i], b = K[i + 1];
+    const k = smooth((sv.t - a[0]) / (b[0] - a[0]));
+    const L2 = (p, q) => [lerp(p[0], q[0], k), lerp(p[1], q[1], k)];
+    return {
+      rh: L2(a[1], b[1]), th: L2(a[2], b[2]), ang: sg * lerp(a[3], b[3], k),
+      crouch: lerp(a[4], b[4], k), lift: lerp(a[5], b[5], k),
+    };
+  }
+
+  // Which way each aim button sends a serve from the current court.
+  function serveAimWord(aim) {
+    const deuce = isDeuceSide();
+    if (aim === 'center') return 'straight down the middle';
+    // deuce court: box is on your left, so left = wide, right = the T
+    return (aim === 'left') === deuce ? 'out wide' : 'down the T';
+  }
+
+  // Target spot for your serve or shot (used for the court arrow too).
+  function aimTarget(kind) {
+    if (kind === 'serve') {
+      const sign = isDeuceSide() ? -1 : 1;
+      const lo = Math.min(0, sign * SW), hi = Math.max(0, sign * SW);
+      const x = { left: lo + 0.6, center: (lo + hi) / 2, right: hi - 0.6 }[S.aim];
+      return { x, y: HALF + SVC - 1.0 };
+    }
+    return { x: { left: -2.95, center: 0, right: 2.95 }[S.aim], y: L - 3.2 };
+  }
+
+  function hitServe(srv, kind, from) {
     S.mode = 'rally';
     updateButtons();
     const sp = SERVES[kind];
     const deuce = isDeuceSide();
-    const hitter = srv === 0 ? P : A;
-    hitter.swing = 1;
-    hitter.side = 'fh';
-    const from = { x: hitter.x + (srv === 0 ? 0.3 : -0.3), y: hitter.y, z: 2.75 };
     S.ball = { ...from, visible: true };
     const sign = srv === 0 ? (deuce ? -1 : 1) : (deuce ? 1 : -1);
     const toward = srv === 0 ? 1 : -1;
-    const bx = sign * clamp(sp.x + rand(-0.35, 0.35), 0.25, SW - 0.2);
+    let bx;
+    if (srv === 0) {
+      // your aim: left / straight / right inside the service box
+      const lo = Math.min(0, sign * SW), hi = Math.max(0, sign * SW);
+      const curl = kind === 'slice' ? -0.3 : kind === 'kick' ? 0.2 : 0;
+      bx = clamp(aimTarget('serve').x + curl + rand(-0.3, 0.3), lo + 0.2, hi - 0.2);
+    } else {
+      bx = sign * clamp(sp.x + rand(-0.35, 0.35), 0.25, SW - 0.2);
+    }
     const by = HALF + toward * (SVC - rand(0.4, 1.6));
     const total = (1.35 - 0.45 * sp.pr) * sp.speed * S.ts;
+    const edge = srv === 0 && S.aim !== 'center';
 
     let faultChance = sp.fault;
     if (srv === 1) faultChance = Math.max(0.03, faultChance - 0.08 * S.skill - (S.serveNum === 2 ? 0.03 : 0));
-    else faultChance *= 1 - 0.6 * skillMod('serve');
+    else faultChance = Math.max(0.03, faultChance * (1 - 0.6 * skillMod('serve')) + (edge ? 0.03 : -0.03));
     
     if (Math.random() < faultChance) {
       const r = Math.random();
@@ -702,9 +884,9 @@
     const receiver = 1 - srv;
     let pressure = sp.pr + rand(-0.08, 0.08) + S.surf.pace;
     if (srv === 1) pressure += (S.skill - 0.5) * 0.15;
-    else pressure += 0.12 * skillMod('serve');
+    else pressure += 0.12 * skillMod('serve') + (edge ? 0.05 : -0.05);
     pressure = clamp(pressure, 0.05, 0.95);
-    const aceChance = sp.ace * S.surf.ace * (srv === 1 ? 0.4 + S.skill * 0.6 : 1 + skillMod('serve'));
+    const aceChance = sp.ace * S.surf.ace * (srv === 1 ? 0.4 + S.skill * 0.6 : (1 + skillMod('serve')) * (edge ? 1.3 : 0.5));
     const unreachable = Math.random() < aceChance;
     const contact = {
       x: clamp(bx + (bx - from.x) * 0.25, -6, 6),
@@ -717,7 +899,7 @@
       inc: { pressure, kind: 'serve' }, unreachable, kind: 'serve',
       winMsg: srv === 0 ? `Ace! Your ${sp.name} was untouchable.` : `Ace from ${OPP()}.`,
     });
-    say(srv === 0 ? `You hit a ${sp.name}…` : `${OPP()} serves: ${sp.name}. Pick your return!`);
+    say(srv === 0 ? `You hit a ${sp.name} ${serveAimWord(S.aim)}…` : `${OPP()} serves: ${sp.name}. Pick your return!`);
   }
 
   // Send the ball toward the receiver (0 = you, 1 = CPU).
@@ -855,7 +1037,7 @@
 
     // Aim: lines add pressure; hitting away from the CPU (open court) adds more.
     let aimX;
-    if (S.aim === 'center') aimX = rand(-1.2, 1.2);
+    if (S.aim === 'center') aimX = rand(-0.7, 0.7);
     else {
       const sgn = S.aim === 'left' ? -1 : 1;
       aimX = sgn * rand(2.5, 3.4);
@@ -1054,7 +1236,9 @@
     updateButtons();
     setIncoming(null);
     if (S.rally > S.longest) S.longest = S.rally;
+    S.pointWinner = w;
     const ev = awardPoint(w);
+    celebrate(w, ev);
     later(350, () => umpireSay(scoreCall(w, ev), ev ? 2.8 : 2.2));
     crowdReact(w, big, ev);
     let suffix = '';
@@ -1070,7 +1254,9 @@
     renderScore();
     if (ev === 'match') {
       S.mode = 'over';
-      later(1800, endMatch);
+      // celebrate first, then walk to the net to shake hands with the opponent
+      const c = (w === 0 ? P : A).cel;
+      later(c.round ? 2500 : S.isFinal ? 3900 : 4000, handshake);
     } else {
       later(ev && ev !== 'point' ? 2300 : 1700, startPoint);
     }
@@ -1150,6 +1336,341 @@
       e.moving = Math.max(0, e.moving - dt * 5);
     }
     if (e.swing > 0) e.swing = Math.max(0, e.swing - dt / 0.38);
+    if (e.cel) e.cel.t += dt;
+  }
+
+  // ---------- Celebrations ----------
+  const SHOUTS = ['COME ON!', 'VAMOS!', "LET'S GO!", 'ALLEZ!', 'YESSS!', 'C’MON!'];
+  const CONFETTI_COLS = ['#facc15', '#f8fafc', '#ef4444', '#3b82f6', '#22c55e', '#ec4899', '#f97316'];
+
+  function celebrate(w, ev) {
+    const win = w === 0 ? P : A, lose = w === 0 ? A : P;
+    const kind = ev === 'match' ? 'match' : ev === 'set' ? 'set'
+      : (ev === 'game' || ev === 'tiebreak') ? 'game' : 'point';
+    win.cel = { kind, t: 0, shout: pick(SHOUTS) };
+    lose.cel = kind === 'point' ? null : { kind: 'sad', t: 0 };
+    if (kind === 'match') {
+      P.serve = A.serve = null; // nobody is holding a ball any more
+      win.side = 'fh';
+      flash('GAME, SET & MATCH', '#facc15');
+      win.cel.final = S.isFinal;
+      win.cel.round = S.isCareer && !S.isFinal; // an early round on the way to the final
+      if (S.isFinal) {
+        later(1300, () => burstConfetti(220));
+        later(2400, () => burstConfetti(140));
+      }
+    }
+  }
+
+  // Both players meet at the net and shake hands, then the match ends.
+  function handshake() {
+    S.handshake = true;
+    P.side = A.side = 'fh'; // right hands
+    const walk = 2.1;
+    P.cel = { kind: 'walk', t: 0 };
+    A.cel = { kind: 'walk', t: 0 };
+    moveTo(P, -0.42, HALF - 0.42, walk);
+    moveTo(A, 0.42, HALF + 0.42, walk);
+    later(walk * 1000 + 100, () => {
+      P.cel = { kind: 'shake', t: 0 };
+      A.cel = { kind: 'shake', t: 0 };
+      if (S.cheer === null) S.cheer = { age: 0, dur: 3, power: 0.5 };
+    });
+    later(walk * 1000 + 2300, endMatch);
+  }
+
+  function burstConfetti(n) {
+    for (let i = 0; i < n; i++) {
+      S.confetti.push({
+        x: rand(0, W), y: rand(-160, -10), vx: rand(-40, 40), vy: rand(60, 170),
+        r: rand(0, 6.3), vr: rand(-8, 8), w: rand(5, 9), h: rand(3, 6),
+        col: pick(CONFETTI_COLS), sway: rand(0, 6.3),
+      });
+    }
+  }
+
+  function updateConfetti(dt) {
+    S.confetti.forEach((c) => {
+      c.sway += dt * 3;
+      c.x += (c.vx + Math.sin(c.sway) * 30) * dt;
+      c.y += c.vy * dt;
+      c.r += c.vr * dt;
+    });
+    S.confetti = S.confetti.filter((c) => c.y < H + 20);
+  }
+
+  function drawConfetti() {
+    S.confetti.forEach((c) => {
+      ctx.save();
+      ctx.translate(c.x, c.y);
+      ctx.rotate(c.r);
+      ctx.scale(1, Math.abs(Math.cos(c.r * 1.7)) * 0.8 + 0.2);
+      ctx.fillStyle = c.col;
+      ctx.fillRect(-c.w / 2, -c.h / 2, c.w, c.h);
+      ctx.restore();
+    });
+  }
+
+  // Poses for celebrations and the trophy ceremony, in the same format as servePose:
+  // rh / th = racket hand / other hand [toward racket side, height vs shoulders], ang = racket angle.
+  function celebPose(e) {
+    const c = e.cel, t = c.t, sg = racketSide(e);
+    const pump = (f) => Math.abs(Math.sin(t * f));
+    switch (c.kind) {
+      case 'point':
+        if (t > 1.6) return null;
+        return { rh: [0.2, -0.45], th: [-0.2, 0.32 + pump(9) * 0.1], ang: sg * 0.9, crouch: 0.02, lift: 0 };
+      case 'game':
+      case 'set': {
+        const big = c.kind === 'set' ? 1.4 : 1;
+        if (t < 1.1) {
+          // jumping, racket and fist thrust to the sky
+          return { rh: [0.3, 0.52 + pump(7) * 0.06], th: [-0.3, 0.42 + pump(7) * 0.14], ang: sg * 0.25,
+            crouch: 0.04, lift: pump(6) * 0.12 * big };
+        }
+        // crouched roar: both fists clenched at the chest, flexing
+        const f = Math.sin(t * 10) * 0.04;
+        return { rh: [0.32, -0.02 + f], th: [-0.3, -0.04 - f], ang: sg * 0.35, crouch: 0.13, lift: 0, roar: true };
+      }
+      case 'match':
+        if (c.round) {
+          // a win on the way to the final: one big "YESSS!", then arms out to the crowd
+          if (t < 1.0) {
+            return { rh: [0.3, 0.02 + Math.sin(t * 10) * 0.04], th: [-0.3, 0.42 + pump(6) * 0.1], ang: sg * 0.4,
+              crouch: 0.09, lift: 0 };
+          }
+          const o = smooth(clamp((t - 1.0) / 0.4, 0, 1));
+          return { rh: [lerp(0.3, 0.7, o), lerp(0.02, 0.06, o)], th: [lerp(-0.3, -0.7, o), lerp(0.42, 0.06, o)], ang: sg * 0.6,
+            crouch: 0, lift: 0 };
+        }
+        if (t < 1.4) {
+          return { rh: [0.36, 0.56 + pump(6) * 0.05], th: [-0.36, 0.56 + pump(6) * 0.05], ang: sg * 0.15,
+            crouch: 0.03, lift: pump(5) * 0.26 };
+        }
+        if (!c.final) {
+          // big, happy celebration on the feet: fist pumps, a skip, then arms wide to the crowd
+          if (t < 3.0) {
+            const f = Math.sin(t * 9) * 0.06;
+            return { rh: [0.34, 0.1 + f], th: [-0.32, 0.34 + pump(8) * 0.14], ang: sg * 0.3,
+              crouch: 0.06, lift: pump(4) * 0.1 };
+          }
+          return { rh: [0.45, 0.32 + Math.sin(t * 3) * 0.04], th: [-0.45, 0.32 + Math.sin(t * 3 + 1) * 0.04], ang: sg * 0.5,
+            crouch: 0, lift: 0, headBack: true };
+        }
+        // a final: down on the knees, arms to the sky, racket dropped on the court
+        return { rh: [0.42, 0.55 + Math.sin(t * 3) * 0.03], th: [-0.42, 0.55 + Math.sin(t * 3 + 1) * 0.03], ang: 0,
+          crouch: 0, lift: 0, kneel: true, noRacket: true, racketDown: true, headBack: true };
+      case 'walk':
+        return null; // normal walking stride on the way to the net
+      case 'shake': {
+        // right hands meet over the net, racket switched to the other hand
+        const b = Math.sin(t * 9) * 0.025 * (t < 1.2 ? 1 : 0);
+        const reach = e === P ? -0.16 : -0.44; // the far player's hand sits lower on screen to meet over the net
+        return { rh: [0.44, reach + b], th: [-0.24, -0.48], ang: 0, crouch: 0, lift: 0,
+          noRacket: true, offRacket: true };
+      }
+      case 'sad':
+        return { rh: [0.2, -0.56], th: [-0.2, -0.55], ang: sg * 2.75, crouch: 0, lift: 0, headDrop: true };
+      case 'trophy': {
+        // lifting the trophy above the head, again and again
+        const up = 0.5 + Math.max(0, Math.sin(t * 2.2)) * 0.12;
+        return { rh: [0.13, up], th: [-0.13, up], ang: 0, crouch: 0, lift: 0, noRacket: true, trophy: true };
+      }
+      case 'clap': {
+        const o = 0.05 + pump(9) * 0.07;
+        return { rh: [o, -0.12], th: [-o, -0.12], ang: 0, crouch: 0, lift: 0, noRacket: true };
+      }
+      case 'plate':
+        return { rh: [0.13, -0.18], th: [-0.13, -0.18], ang: 0, crouch: 0, lift: 0, noRacket: true, plate: true };
+      case 'medal':
+        return { rh: [0.38, 0.55 + pump(3) * 0.06], th: [-0.2, -0.5], ang: 0, crouch: 0, lift: 0, noRacket: true };
+      default:
+        return null;
+    }
+  }
+
+  // Silverware: big cup for Slams, smaller cup elsewhere, tall trophy for the Finals.
+  function drawTrophy(x, y, s, tr) {
+    const col = tr.color || '#d7dde5';
+    const hi = Looks.shade(col.startsWith('#') ? col : '#d7dde5', 0.45);
+    const lo = Looks.shade(col.startsWith('#') ? col : '#d7dde5', -0.35);
+    const k = (tr.size || 1) * s;
+    const g = ctx.createLinearGradient(x - 0.2 * k, 0, x + 0.2 * k, 0);
+    g.addColorStop(0, lo); g.addColorStop(0.35, hi); g.addColorStop(0.6, col); g.addColorStop(1, lo);
+    ctx.save();
+    ctx.fillStyle = g;
+    ctx.strokeStyle = lo;
+    ctx.lineWidth = Math.max(1, 0.012 * k);
+    if (tr.shape === 'finals') {
+      // tall tapered trophy on a base
+      ctx.beginPath();
+      ctx.moveTo(x - 0.1 * k, y); ctx.lineTo(x + 0.1 * k, y);
+      ctx.lineTo(x + 0.06 * k, y - 0.45 * k); ctx.lineTo(x + 0.13 * k, y - 0.55 * k);
+      ctx.lineTo(x, y - 0.75 * k); ctx.lineTo(x - 0.13 * k, y - 0.55 * k); ctx.lineTo(x - 0.06 * k, y - 0.45 * k);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+    } else {
+      // base, stem, bowl and two handles
+      ctx.fillRect(x - 0.11 * k, y - 0.05 * k, 0.22 * k, 0.05 * k);
+      ctx.fillRect(x - 0.03 * k, y - 0.16 * k, 0.06 * k, 0.12 * k);
+      ctx.beginPath();
+      ctx.moveTo(x - 0.2 * k, y - 0.46 * k);
+      ctx.quadraticCurveTo(x - 0.2 * k, y - 0.17 * k, x, y - 0.15 * k);
+      ctx.quadraticCurveTo(x + 0.2 * k, y - 0.17 * k, x + 0.2 * k, y - 0.46 * k);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.ellipse(x, y - 0.46 * k, 0.2 * k, 0.045 * k, 0, 0, Math.PI * 2);
+      ctx.fillStyle = lo; ctx.fill();
+      ctx.lineWidth = Math.max(1.2, 0.03 * k);
+      ctx.strokeStyle = col;
+      ctx.beginPath(); ctx.ellipse(x - 0.23 * k, y - 0.34 * k, 0.06 * k, 0.09 * k, 0, Math.PI * 0.4, Math.PI * 1.6); ctx.stroke();
+      ctx.beginPath(); ctx.ellipse(x + 0.23 * k, y - 0.34 * k, 0.06 * k, 0.09 * k, 0, -Math.PI * 0.6, Math.PI * 0.6); ctx.stroke();
+      if (tr.lid) {
+        ctx.fillStyle = g;
+        ctx.beginPath(); ctx.ellipse(x, y - 0.5 * k, 0.15 * k, 0.05 * k, 0, Math.PI, 0); ctx.fill();
+        ctx.beginPath(); ctx.arc(x, y - 0.58 * k, 0.03 * k, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+    // sparkle
+    const tw = 0.5 + Math.sin(S.time * 6) * 0.5;
+    ctx.fillStyle = `rgba(255,255,255,${0.5 + tw * 0.5})`;
+    ctx.beginPath(); ctx.arc(x - 0.08 * k, y - 0.35 * k, 0.018 * k * (1 + tw), 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
+
+  // ---------- Trophy ceremony (career) ----------
+  // cfg: { surface, champ: {look, name}, runner: {look, name} | null, trophy: {shape, color, size, lid},
+  //        medals: [champColor, runnerColor] | null, title, sub, onDone }
+  function ceremony(cfg) {
+    S.mode = 'ceremony';
+    S.timers = []; S.segs = []; S.decision = null; S.marks = [];
+    S.surf = SURFACES[cfg.surface] || S.surf;
+    S.ball.visible = false;
+    P.serve = A.serve = null;
+    P.swing = A.swing = 0;
+    P.look = cfg.champ.look;
+    place(P, -0.55, HALF - 2.4);
+    P.cel = { kind: cfg.medals ? 'medal' : 'trophy', t: 0 };
+    if (cfg.runner) {
+      A.look = cfg.runner.look;
+      place(A, 1.25, HALF - 1.9);
+      A.cel = { kind: cfg.medals ? 'clap' : 'plate', t: 0 };
+    } else {
+      place(A, 30, L + 30); // out of shot
+      A.cel = null;
+    }
+    S.cer = { ...cfg, champLine: cfg.champLine || cfg.champ.name, t: 0 };
+    $('#overlay').classList.add('hidden');
+    $('#quit-btn').hidden = true;
+    say(cfg.sub || '');
+    updateButtons();
+    S.cheer = { age: 0, dur: 6, power: 1 };
+    Sound.applause(1, 6);
+    burstConfetti(260);
+    later(1800, () => burstConfetti(160));
+    later(3600, () => burstConfetti(160));
+    const btn = $('#ceremony-btn');
+    btn.hidden = false;
+    btn.onclick = () => {
+      btn.hidden = true;
+      S.cer = null;
+      P.cel = A.cel = null;
+      S.confetti = [];
+      cfg.onDone && cfg.onDone();
+    };
+  }
+
+  function drawCeremonyGround() {
+    // red carpet and a small stage in front of the net
+    poly([[-2.6, HALF - 4.2, 0], [2.6, HALF - 4.2, 0], [2.6, HALF - 0.7, 0], [-2.6, HALF - 0.7, 0]], '#9f1239');
+    poly([[-2.4, HALF - 4.0, 0], [2.4, HALF - 4.0, 0], [2.4, HALF - 0.9, 0], [-2.4, HALF - 0.9, 0]], '#be123c');
+  }
+
+  function drawCeremonyBanner() {
+    const c = S.cer;
+    if (!c) return;
+    const a = clamp(c.t / 0.6, 0, 1);
+    ctx.save();
+    ctx.globalAlpha = a;
+    const g = ctx.createLinearGradient(0, 18, 0, 108);
+    g.addColorStop(0, 'rgba(10,15,25,.85)'); g.addColorStop(1, 'rgba(10,15,25,.55)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 18, W, 92);
+    ctx.fillStyle = '#facc15';
+    ctx.fillRect(0, 18, W, 3); ctx.fillRect(0, 107, W, 3);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#facc15';
+    ctx.font = '800 15px system-ui, sans-serif';
+    ctx.fillText(c.title.toUpperCase(), CX, 44);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 32px system-ui, sans-serif';
+    ctx.fillText(c.champLine, CX, 80);
+    ctx.fillStyle = 'rgba(255,255,255,.75)';
+    ctx.font = '600 13px system-ui, sans-serif';
+    ctx.fillText(c.sub || '', CX, 100);
+    ctx.restore();
+  }
+
+  function drawShouts() {
+    [P, A].forEach((e) => {
+      const c = e.cel;
+      if (!c || !c.shout) return;
+      if (c.kind === 'match' && c.round) {
+        if (c.t < 1.5) { const h = proj(e.x, e.y, 2.35); bubble(h.x, h.y, 'YESSS!!', true); }
+        return;
+      }
+      const show = c.kind === 'match' ? c.t < 2.2 : (c.kind === 'game' || c.kind === 'set') ? c.t < 1.7 : false;
+      if (!show) return;
+      const h = proj(e.x, e.y, 2.35);
+      bubble(h.x, h.y, c.kind === 'match' ? 'YESSSS!!!' : c.shout, true);
+    });
+  }
+
+  // ---------- Broadcast camera ----------
+  // Close-up on the server through the toss, wide for the rally,
+  // then a close-up on whoever won the point.
+  function camShot() {
+    let e = null, tight = 1, lift = 1.0;
+    if (S.mode === 'playerServe') { e = P; tight = 0.62; lift = 1.6; }
+    else if (S.mode === 'aiServe') { e = A; }
+    else if (S.mode === 'serving') {
+      const sv = P.serve && !P.serve.idle ? P.serve : A.serve;
+      if (sv && !sv.hit) { e = sv === P.serve ? P : A; tight = 0.85; lift = 1.4; }
+    } else if (S.mode === 'over' && S.handshake) {
+      // two-shot of the handshake at the net
+      e = { x: (P.x + A.x) / 2, y: (P.y + A.y) / 2 }; tight = 1.15; lift = 1.1;
+    } else if ((S.mode === 'pointOver' || S.mode === 'over') && S.pointWinner !== null) {
+      e = S.pointWinner === 0 ? P : A;
+      const k = e.cel && e.cel.kind;
+      tight = k === 'match' ? 1.0 : (k === 'game' || k === 'set') ? 0.95 : 0.85;
+    } else if (S.mode === 'ceremony') {
+      const f = proj(S.cer && S.cer.runner ? 0.3 : -0.55, HALF - 2.2, 1.25);
+      const g = proj(0, HALF - 2.2, 0);
+      return { x: f.x, y: f.y - 20, z: clamp((H * 0.62) / (1.9 * g.s), 1, 3) };
+    }
+    if (!e) return { x: W / 2, y: H / 2, z: 1 };
+    const g = proj(e.x, e.y, 0);
+    const f = proj(e.x, e.y, lift);
+    const z = clamp((H * 0.5 * tight) / (1.9 * g.s), 1, 2.8);
+    return { x: f.x, y: f.y, z };
+  }
+
+  function updateCamera(dt) {
+    const t = camShot();
+    const c = S.cam;
+    // cut back out quickly when the ball is in play, ease in for close-ups
+    const rate = t.z < c.z ? 5.5 : 2.6;
+    const k = 1 - Math.exp(-rate * dt);
+    c.z += (t.z - c.z) * k;
+    c.x += (t.x - c.x) * k;
+    c.y += (t.y - c.y) * k;
+  }
+
+  // Keep the zoomed view inside the picture.
+  function applyCamera() {
+    const c = S.cam;
+    const z = Math.max(1, c.z);
+    const hw = W / (2 * z), hh = H / (2 * z);
+    const cx = clamp(c.x, hw, W - hw), cy = clamp(c.y, hh, H - hh);
+    ctx.setTransform(DPR * z, 0, 0, DPR * z, DPR * (W / 2 - cx * z), DPR * (H / 2 - cy * z));
   }
 
   function update(dt) {
@@ -1175,6 +1696,12 @@
 
     updateEntity(P, dt);
     updateEntity(A, dt);
+    if (P.serve) stepServe(P, dt);
+    if (A.serve) stepServe(A, dt);
+    if (S.cer) {
+      S.cer.t += dt;
+      if (S.cheer === null && S.cer.t % 6 < dt) { S.cheer = { age: 0, dur: 5, power: 0.8 }; }
+    }
 
     S.marks.forEach((m) => (m.age += dt));
     S.marks = S.marks.filter((m) => m.age < S.surf.markLife);
@@ -1282,6 +1809,46 @@
     line(0, L, 0, L - 0.3);
   }
 
+  // Dashed arrow on the court from you to where your aim is sending the ball.
+  function drawAimGuide() {
+    const serving = S.mode === 'playerServe' || (S.mode === 'serving' && P.serve && !P.serve.hit);
+    const deciding = S.decision && !S.decision.choice;
+    if (!serving && !deciding) return;
+    const tg = aimTarget(serving ? 'serve' : 'rally');
+    const a = proj(P.x, P.y + 0.6, 0);
+    const b = proj(tg.x, tg.y, 0);
+    const pulse = 0.75 + Math.sin(S.time * 5) * 0.25;
+    ctx.save();
+    // target zone
+    ctx.fillStyle = `rgba(217,242,74,${0.18 * pulse})`;
+    ctx.strokeStyle = `rgba(217,242,74,${0.85 * pulse})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(b.x, b.y, 0.75 * b.s, 0.3 * b.s, 0, 0, Math.PI * 2);
+    ctx.fill(); ctx.stroke();
+    // curved dashed path, bowed upward like a ball flight
+    const mx = (a.x + b.x) / 2, my = Math.min(a.y, b.y) - (a.y - b.y) * 0.35;
+    ctx.setLineDash([8, 7]);
+    ctx.lineDashOffset = -S.time * 30;
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = `rgba(217,242,74,${0.7 * pulse})`;
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.quadraticCurveTo(mx, my, b.x, b.y - 4);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    // arrowhead along the end tangent
+    const ang = Math.atan2(b.y - 4 - my, b.x - mx);
+    ctx.fillStyle = `rgba(217,242,74,${0.9 * pulse})`;
+    ctx.beginPath();
+    ctx.moveTo(b.x + Math.cos(ang) * 4, b.y - 4 + Math.sin(ang) * 4);
+    ctx.lineTo(b.x - Math.cos(ang - 0.45) * 13, b.y - 4 - Math.sin(ang - 0.45) * 13);
+    ctx.lineTo(b.x - Math.cos(ang + 0.45) * 13, b.y - 4 - Math.sin(ang + 0.45) * 13);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
   function drawMarks() {
     S.marks.forEach((m) => {
       const p = proj(m.x, m.y);
@@ -1325,85 +1892,339 @@
     [[bl, tl], [br, tr]].forEach(([a, b]) => { ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y - 3); ctx.stroke(); });
   }
 
+  // ---------- Players ----------
+  // Tapered limb segment: a quad between two joints with round caps.
+  function limb(a, b, wa, wb, col) {
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const L = Math.hypot(dx, dy) || 1;
+    const nx = -dy / L, ny = dx / L;
+    ctx.fillStyle = col;
+    ctx.beginPath();
+    ctx.moveTo(a.x + nx * wa / 2, a.y + ny * wa / 2);
+    ctx.lineTo(b.x + nx * wb / 2, b.y + ny * wb / 2);
+    ctx.lineTo(b.x - nx * wb / 2, b.y - ny * wb / 2);
+    ctx.lineTo(a.x - nx * wa / 2, a.y - ny * wa / 2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.beginPath(); ctx.arc(a.x, a.y, wa / 2, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(b.x, b.y, wb / 2, 0, Math.PI * 2); ctx.fill();
+  }
+
+  // Two-bone IK: where the elbow/knee sits between a and c. Picks the lower bend.
+  function joint(a, c, l1, l2, out) {
+    let dx = c.x - a.x, dy = c.y - a.y;
+    const d0 = Math.hypot(dx, dy) || 1;
+    const d = Math.max(Math.abs(l1 - l2) + 0.01, Math.min(d0, (l1 + l2) * 0.995));
+    const ux = dx / d0, uy = dy / d0;
+    const t = (l1 * l1 - l2 * l2 + d * d) / (2 * d);
+    const h = Math.sqrt(Math.max(0, l1 * l1 - t * t));
+    const e1 = { x: a.x + ux * t - uy * h, y: a.y + uy * t + ux * h };
+    const e2 = { x: a.x + ux * t + uy * h, y: a.y + uy * t - ux * h };
+    const score = (e) => e.y * 0.5 + (e.x - a.x) * out;
+    return { j: score(e1) >= score(e2) ? e1 : e2, end: { x: a.x + ux * d, y: a.y + uy * d } };
+  }
+
   function drawPlayer(e, isAI) {
     const p = proj(e.x, e.y, 0);
     const s = p.s;
+    const lk = e.look;
+    const shade = Looks.shade;
+    const P = (dx, h) => ({ x: p.x + dx * s, y: p.y - h * s });
+    const outline = 'rgba(0,0,0,.28)';
+    const skinDark = shade(lk.skin, -0.14);
+
     // shadow
     ctx.fillStyle = 'rgba(0,0,0,.28)';
     ctx.beginPath();
     ctx.ellipse(p.x, p.y, 0.42 * s, 0.12 * s, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    const hipY = p.y - 0.92 * s;
-    const shY = p.y - 1.45 * s;
-    const headY = p.y - 1.66 * s;
-    const stride = Math.sin(e.phase) * 0.18 * s * e.moving;
+    const mv = e.moving;
+    const st = Math.sin(e.phase) * 0.16 * mv;
+    const bob = Math.abs(Math.cos(e.phase)) * 0.025 * mv;
+    // athletic ready stance: knees bent, a little lower when standing still
+    const pose = e.serve && !(e.swing > 0) ? servePose(e) : (e.cel && !(e.swing > 0) ? celebPose(e) : null);
+    const kneel = !!(pose && pose.kneel);
+    const crouch = pose ? pose.crouch : 0.04 * (1 - mv) + (e.swing > 0 ? 0.03 : 0);
+    const jump = pose ? pose.lift : 0;
+    const hipH = kneel ? 0.56 : 0.95 - crouch + bob + jump;
+    const lift = (ph) => Math.max(0, Math.sin(ph)) * 0.08 * mv;
 
-    const lk = e.look;
-    // legs
-    ctx.strokeStyle = lk.skin;
-    ctx.lineCap = 'round';
-    ctx.lineWidth = Math.max(2, 0.11 * s);
-    ctx.beginPath();
-    ctx.moveTo(p.x - 0.1 * s, hipY); ctx.lineTo(p.x - 0.14 * s + stride, p.y - 0.05 * s);
-    ctx.moveTo(p.x + 0.1 * s, hipY); ctx.lineTo(p.x + 0.14 * s - stride, p.y - 0.05 * s);
-    ctx.stroke();
-    // shoes
-    ctx.fillStyle = '#f3f4f6';
-    [[-0.14 * s + stride], [0.14 * s - stride]].forEach(([dx]) => {
-      ctx.beginPath(); ctx.ellipse(p.x + dx, p.y - 0.03 * s, 0.07 * s, 0.035 * s, 0, 0, Math.PI * 2); ctx.fill();
+    // ----- legs -----
+    const legs = [-1, 1].map((side) => {
+      const off = side === -1 ? st : -st;
+      const hip = P(side * 0.1, hipH);
+      if (kneel) {
+        // kneeling: knees on the court, shins hidden behind
+        const knee = P(side * 0.15, 0.06);
+        return { side, hip, knee, ankle: P(side * 0.17, 0.1) };
+      }
+      const ankle = P(side * 0.15 + off, 0.07 + jump + lift(e.phase + (side === -1 ? 0 : Math.PI)));
+      // knees flex slightly forward/outward in the ready stance
+      const flex = 0.02 + crouch * 0.6;
+      const knee = { x: lerp(hip.x, ankle.x, 0.5) + side * flex * s, y: lerp(hip.y, ankle.y, 0.5) };
+      return { side, hip, knee, ankle };
     });
-    // shorts
-    ctx.fillStyle = lk.shorts;
-    roundRect(p.x - 0.2 * s, hipY - 0.1 * s, 0.4 * s, 0.26 * s, 0.05 * s);
-    // torso
-    ctx.fillStyle = lk.shirt;
-    roundRect(p.x - 0.22 * s, shY, 0.44 * s, hipY - shY, 0.08 * s);
+    legs.forEach(({ hip, knee, ankle }) => {
+      const calf = { x: lerp(knee.x, ankle.x, 0.35), y: lerp(knee.y, ankle.y, 0.35) };
+      limb(hip, knee, 0.17 * s, 0.115 * s, lk.skin);
+      limb(knee, calf, 0.115 * s, 0.125 * s, lk.skin);
+      limb(calf, ankle, 0.125 * s, 0.07 * s, lk.skin);
+      // knee crease
+      ctx.strokeStyle = skinDark;
+      ctx.lineWidth = Math.max(0.6, 0.012 * s);
+      ctx.beginPath(); ctx.arc(knee.x, knee.y, 0.035 * s, 0.2, Math.PI - 0.2); ctx.stroke();
+      if (kneel) return; // feet tucked behind when kneeling
+      // sock
+      const sockTop = { x: lerp(ankle.x, knee.x, 0.3), y: lerp(ankle.y, knee.y, 0.3) };
+      limb(sockTop, ankle, 0.1 * s, 0.08 * s, '#f4f5f7');
+      ctx.fillStyle = lk.wristColor || '#e5e7eb';
+      ctx.fillRect(sockTop.x - 0.05 * s, sockTop.y - 0.004 * s, 0.1 * s, 0.018 * s);
+      // shoe: heel toward camera for you, toes toward camera for the CPU
+      const sx = ankle.x, sy = ankle.y + 0.04 * s;
+      ctx.fillStyle = '#f8fafc';
+      ctx.beginPath();
+      if (isAI) ctx.ellipse(sx, sy + 0.01 * s, 0.075 * s, 0.06 * s, 0, 0, Math.PI * 2);
+      else ctx.roundRect(sx - 0.065 * s, sy - 0.045 * s, 0.13 * s, 0.085 * s, 0.035 * s);
+      ctx.fill();
+      ctx.strokeStyle = outline; ctx.lineWidth = Math.max(0.6, 0.01 * s); ctx.stroke();
+      ctx.fillStyle = '#9ca3af';
+      ctx.fillRect(sx - 0.07 * s, sy + 0.035 * s, 0.14 * s, 0.025 * s); // sole
+      ctx.fillStyle = lk.racket;
+      ctx.fillRect(sx - 0.05 * s, sy - 0.005 * s, 0.1 * s, 0.018 * s); // stripe
+    });
 
-    // racket arm: player has their back to camera (forehand = screen right),
-    // the CPU faces the camera (its forehand = screen left).
+    // ----- shorts -----
+    const waistH = hipH + 0.07;
+    const hem = legs.map(({ hip, knee, side }) => {
+      const t = 0.5;
+      const c = { x: lerp(hip.x, knee.x, t), y: lerp(hip.y, knee.y, t) };
+      return { o: { x: c.x + side * 0.1 * s, y: c.y }, i: { x: c.x - side * 0.075 * s, y: c.y + 0.01 * s } };
+    });
+    ctx.fillStyle = lk.shorts;
+    ctx.beginPath();
+    ctx.moveTo(P(-0.165, waistH).x, P(-0.165, waistH).y);
+    ctx.lineTo(P(0.165, waistH).x, P(0.165, waistH).y);
+    ctx.quadraticCurveTo(P(0.2, hipH - 0.05).x, P(0.2, hipH - 0.05).y, hem[1].o.x, hem[1].o.y);
+    ctx.lineTo(hem[1].i.x, hem[1].i.y);
+    ctx.lineTo(P(0, hipH - 0.13).x, P(0, hipH - 0.13).y);
+    ctx.lineTo(hem[0].i.x, hem[0].i.y);
+    ctx.lineTo(hem[0].o.x, hem[0].o.y);
+    ctx.quadraticCurveTo(P(-0.2, hipH - 0.05).x, P(-0.2, hipH - 0.05).y, P(-0.165, waistH).x, P(-0.165, waistH).y);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = outline; ctx.lineWidth = Math.max(0.6, 0.01 * s); ctx.stroke();
+    ctx.strokeStyle = shade(lk.shorts, -0.3);
+    ctx.beginPath(); ctx.moveTo(P(0, waistH - 0.03).x, P(0, waistH - 0.03).y); ctx.lineTo(P(0, hipH - 0.12).x, P(0, hipH - 0.12).y); ctx.stroke();
+
+    if (pose && pose.racketDown) {
+      // racket dropped on the court beside the player
+      const r0 = P(racketSide(e) * 0.45, 0), r1 = P(racketSide(e) * 0.95, 0.0);
+      ctx.strokeStyle = '#1f2937';
+      ctx.lineWidth = Math.max(1.5, 0.035 * s);
+      ctx.beginPath(); ctx.moveTo(r0.x, r0.y); ctx.lineTo(lerp(r0.x, r1.x, 0.45), r0.y); ctx.stroke();
+      ctx.strokeStyle = lk.racket;
+      ctx.beginPath(); ctx.ellipse(lerp(r0.x, r1.x, 0.75), r0.y, 0.17 * s, 0.06 * s, 0, 0, Math.PI * 2); ctx.stroke();
+    }
+
+    // ----- arms (computed now, drawn around the torso) -----
+    // You are seen from behind (forehand = screen right); the CPU faces the camera (forehand = screen left).
     const fhRight = !isAI;
     const sgn = (e.side === 'fh') === fhRight ? 1 : -1;
-    const hand = { x: p.x + sgn * 0.32 * s, y: shY + 0.38 * s };
-    const sh = { x: p.x + sgn * 0.2 * s, y: shY + 0.06 * s };
-    let ang; // 0 = straight up
-    if (e.swing > 0) ang = sgn * lerp(-1.3, 2.1, e.swing);
-    else ang = sgn * (0.9 + Math.sin(S.time * 2) * 0.05);
-    const len = 0.68 * s;
-    const tip = { x: hand.x + Math.sin(ang) * len, y: hand.y - Math.cos(ang) * len };
-    ctx.strokeStyle = lk.skin;
-    ctx.lineWidth = Math.max(2, 0.09 * s);
-    ctx.beginPath(); ctx.moveTo(sh.x, sh.y); ctx.lineTo(hand.x, hand.y); ctx.stroke();
-    // other arm
-    const offHand = { x: p.x - sgn * 0.28 * s, y: shY + 0.45 * s };
-    ctx.beginPath(); ctx.moveTo(p.x - sgn * 0.2 * s, shY + 0.06 * s); ctx.lineTo(offHand.x, offHand.y); ctx.stroke();
-    // wristbands
-    if (lk.wrist !== 'none') {
-      ctx.fillStyle = lk.wristColor;
-      const wb = (h) => ctx.fillRect(h.x - 0.06 * s, h.y - 0.1 * s, 0.12 * s, 0.08 * s);
-      wb(hand);
-      if (lk.wrist === 'both') wb(offHand);
+    const shH = hipH + 0.47;
+    const shoulder = P(sgn * 0.2, shH - 0.03);
+    const offShoulder = P(-sgn * 0.2, shH - 0.03);
+    let hand, ang;
+    if (pose) {
+      hand = P(sgn * pose.rh[0], shH + pose.rh[1]);
+      ang = pose.ang;
+    } else if (e.swing > 0) {
+      const t = 1 - e.swing; // backswing -> contact -> follow-through across the body
+      hand = P(sgn * (0.5 - 0.66 * t), shH - 0.42 + 0.48 * t * t);
+      ang = sgn * lerp(-1.3, 2.1, e.swing);
+    } else {
+      hand = P(sgn * 0.2, shH - 0.45);
+      ang = sgn * (0.9 + Math.sin(S.time * 2) * 0.05);
     }
-    // racket
-    ctx.strokeStyle = '#222';
+    const offHand = pose ? P(sgn * pose.th[0], shH + pose.th[1])
+      : e.swing > 0
+      ? P(-sgn * (0.36 + 0.08 * e.swing), shH - 0.2 - 0.12 * (1 - e.swing))
+      : (mv > 0.3 || !isAI) ? P(-sgn * 0.27, shH - 0.5 + Math.sin(e.phase) * 0.04 * mv)
+        : P(sgn * 0.04, shH - 0.42); // ready position: off hand on the racket throat
+    const arm = (sh, hd, out) => {
+      const { j: elbow, end } = joint(sh, hd, 0.3 * s, 0.28 * s, out);
+      return { sh, elbow, hand: end };
+    };
+    const A1 = arm(shoulder, hand, sgn);
+    const A2 = arm(offShoulder, offHand, -sgn);
+    const drawArm = (A, band) => {
+      limb(A.sh, A.elbow, 0.1 * s, 0.078 * s, lk.skin);
+      limb(A.elbow, A.hand, 0.08 * s, 0.058 * s, lk.skin);
+      // sleeve over the upper arm
+      const sl = { x: lerp(A.sh.x, A.elbow.x, 0.42), y: lerp(A.sh.y, A.elbow.y, 0.42) };
+      limb(A.sh, sl, 0.118 * s, 0.105 * s, lk.shirt);
+      if (band) {
+        const w0 = { x: lerp(A.hand.x, A.elbow.x, 0.12), y: lerp(A.hand.y, A.elbow.y, 0.12) };
+        const w1 = { x: lerp(A.hand.x, A.elbow.x, 0.3), y: lerp(A.hand.y, A.elbow.y, 0.3) };
+        limb(w0, w1, 0.075 * s, 0.08 * s, lk.wristColor);
+      }
+      // hand
+      ctx.fillStyle = lk.skin;
+      ctx.beginPath(); ctx.ellipse(A.hand.x, A.hand.y, 0.045 * s, 0.05 * s, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = skinDark; ctx.lineWidth = Math.max(0.5, 0.008 * s); ctx.stroke();
+    };
+
+    // ----- torso -----
+    const T = (dx, h) => P(dx, h);
+    const neckL = T(-0.065, shH + 0.04), neckR = T(0.065, shH + 0.04);
+    const shL = T(-0.215, shH - 0.02), shR = T(0.215, shH - 0.02);
+    const armL = T(-0.19, shH - 0.17), armR = T(0.19, shH - 0.17);
+    const wL = T(-0.155, waistH - 0.04), wR = T(0.155, waistH - 0.04);
+    const torsoPath = () => {
+      ctx.beginPath();
+      ctx.moveTo(neckL.x, neckL.y);
+      ctx.quadraticCurveTo(T(-0.17, shH + 0.03).x, T(-0.17, shH + 0.03).y, shL.x, shL.y);
+      ctx.quadraticCurveTo(T(-0.235, shH - 0.08).x, T(-0.235, shH - 0.08).y, armL.x, armL.y);
+      ctx.quadraticCurveTo(T(-0.15, shH - 0.3).x, T(-0.15, shH - 0.3).y, wL.x, wL.y);
+      ctx.lineTo(wR.x, wR.y);
+      ctx.quadraticCurveTo(T(0.15, shH - 0.3).x, T(0.15, shH - 0.3).y, armR.x, armR.y);
+      ctx.quadraticCurveTo(T(0.235, shH - 0.08).x, T(0.235, shH - 0.08).y, shR.x, shR.y);
+      ctx.quadraticCurveTo(T(0.17, shH + 0.03).x, T(0.17, shH + 0.03).y, neckR.x, neckR.y);
+      ctx.closePath();
+    };
+
+    // the off arm hangs behind the body when it crosses it
+    const offBehind = Math.sign(A2.hand.x - p.x) === sgn;
+    if (offBehind) drawArm(A2, lk.wrist === 'both');
+
+    // neck
+    limb(T(0, shH - 0.02), T(0, shH + 0.12), 0.095 * s, 0.085 * s, skinDark);
+
+    const g = ctx.createLinearGradient(shL.x, 0, shR.x, 0);
+    g.addColorStop(0, shade(lk.shirt, 0.12));
+    g.addColorStop(0.55, lk.shirt);
+    g.addColorStop(1, shade(lk.shirt, -0.22));
+    ctx.fillStyle = g;
+    torsoPath();
+    ctx.fill();
+    ctx.strokeStyle = outline; ctx.lineWidth = Math.max(0.6, 0.012 * s); ctx.stroke();
+    // fabric folds / anatomy hints
+    ctx.strokeStyle = shade(lk.shirt, -0.25);
+    ctx.lineWidth = Math.max(0.5, 0.01 * s);
+    ctx.beginPath();
+    if (isAI) {
+      // V-neck collar and chest line
+      ctx.fillStyle = lk.skin;
+      ctx.moveTo(neckL.x, neckL.y); ctx.lineTo(T(0, shH - 0.07).x, T(0, shH - 0.07).y); ctx.lineTo(neckR.x, neckR.y);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(T(-0.11, shH - 0.2).x, T(-0.11, shH - 0.2).y);
+      ctx.quadraticCurveTo(T(0, shH - 0.24).x, T(0, shH - 0.24).y, T(0.11, shH - 0.2).x, T(0.11, shH - 0.2).y);
+      ctx.stroke();
+    } else {
+      // collar, spine and shoulder blades
+      ctx.moveTo(neckL.x, neckL.y);
+      ctx.quadraticCurveTo(T(0, shH + 0.0).x, T(0, shH + 0.0).y, neckR.x, neckR.y);
+      ctx.moveTo(T(0, shH - 0.04).x, T(0, shH - 0.04).y); ctx.lineTo(T(0, waistH + 0.04).x, T(0, waistH + 0.04).y);
+      ctx.moveTo(T(-0.13, shH - 0.08).x, T(-0.13, shH - 0.08).y);
+      ctx.quadraticCurveTo(T(-0.07, shH - 0.2).x, T(-0.07, shH - 0.2).y, T(-0.1, shH - 0.27).x, T(-0.1, shH - 0.27).y);
+      ctx.moveTo(T(0.13, shH - 0.08).x, T(0.13, shH - 0.08).y);
+      ctx.quadraticCurveTo(T(0.07, shH - 0.2).x, T(0.07, shH - 0.2).y, T(0.1, shH - 0.27).x, T(0.1, shH - 0.27).y);
+      ctx.stroke();
+    }
+
+    if (!offBehind) drawArm(A2, lk.wrist === 'both');
+
+    // head: you are seen from behind, the opponent faces the camera
+    const head = pose && pose.headDrop ? T(0, shH + 0.15) : pose && pose.headBack ? T(0, shH + 0.23) : T(0, shH + 0.21);
+    if (isAI) Looks.drawHeadFrontSmall(ctx, lk, head.x, head.y, 0.125 * s);
+    else Looks.drawHeadBack(ctx, lk, head.x, head.y, 0.125 * s);
+
+    if (pose && pose.noRacket) {
+      if (pose.offRacket) {
+        // racket held loosely in the other hand, head pointing down
+        const h2 = A2.hand, rl = 0.68 * s, tilt = -sgn * 0.25;
+        const nk = { x: h2.x + Math.sin(tilt) * rl * 0.45, y: h2.y + Math.cos(tilt) * rl * 0.45 };
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = '#1f2937'; ctx.lineWidth = Math.max(1.5, 0.04 * s);
+        ctx.beginPath(); ctx.moveTo(h2.x, h2.y); ctx.lineTo(nk.x, nk.y); ctx.stroke();
+        ctx.save();
+        ctx.translate(h2.x + Math.sin(tilt) * rl * 0.75, h2.y + Math.cos(tilt) * rl * 0.75);
+        ctx.rotate(-tilt);
+        ctx.beginPath(); ctx.ellipse(0, 0, 0.13 * s, rl * 0.3, 0, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(255,255,255,.22)'; ctx.fill();
+        ctx.strokeStyle = lk.racket; ctx.lineWidth = Math.max(1.5, 0.035 * s); ctx.stroke();
+        ctx.restore();
+        drawArm(A2, lk.wrist === 'both');
+      }
+      drawArm(A1, lk.wrist !== 'none');
+      if (pose.trophy && S.cer) {
+        const mid = { x: (A1.hand.x + A2.hand.x) / 2, y: Math.min(A1.hand.y, A2.hand.y) + 0.02 * s };
+        drawTrophy(mid.x, mid.y, s, S.cer.trophy);
+      }
+      if (pose.plate) {
+        const mid = { x: (A1.hand.x + A2.hand.x) / 2, y: (A1.hand.y + A2.hand.y) / 2 - 0.02 * s };
+        const g = ctx.createRadialGradient(mid.x - 0.05 * s, mid.y - 0.05 * s, 0, mid.x, mid.y, 0.2 * s);
+        g.addColorStop(0, '#f8fafc'); g.addColorStop(1, '#94a3b8');
+        ctx.fillStyle = g;
+        ctx.beginPath(); ctx.arc(mid.x, mid.y, 0.19 * s, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#64748b'; ctx.lineWidth = Math.max(1, 0.015 * s);
+        ctx.beginPath(); ctx.arc(mid.x, mid.y, 0.14 * s, 0, Math.PI * 2); ctx.stroke();
+      }
+      const medal = S.cer && S.cer.medals && S.cer.medals[e === P ? 0 : 1];
+      if (medal) {
+        // medal on a ribbon round the neck
+        const nk = T(0, shH + 0.05), md = T(0, shH - 0.22);
+        ctx.strokeStyle = '#2563eb'; ctx.lineWidth = Math.max(1, 0.03 * s);
+        ctx.beginPath(); ctx.moveTo(nk.x - 0.07 * s, nk.y); ctx.lineTo(md.x, md.y); ctx.lineTo(nk.x + 0.07 * s, nk.y); ctx.stroke();
+        ctx.fillStyle = medal;
+        ctx.beginPath(); ctx.arc(md.x, md.y + 0.05 * s, 0.085 * s, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = Looks.shade(medal, -0.35); ctx.lineWidth = Math.max(1, 0.015 * s); ctx.stroke();
+        ctx.fillStyle = Looks.shade(medal, 0.4);
+        ctx.beginPath(); ctx.arc(md.x - 0.025 * s, md.y + 0.025 * s, 0.022 * s, 0, Math.PI * 2); ctx.fill();
+      }
+      return;
+    }
+
+    // racket arm and racket on top
+    const len = 0.68 * s;
+    const rh = A1.hand;
+    const neck = { x: rh.x + Math.sin(ang) * len * 0.45, y: rh.y - Math.cos(ang) * len * 0.45 };
+    const tip = { x: rh.x + Math.sin(ang) * len, y: rh.y - Math.cos(ang) * len };
+    // grip + throat
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = '#1f2937';
     ctx.lineWidth = Math.max(1.5, 0.04 * s);
-    const neck = { x: hand.x + Math.sin(ang) * len * 0.45, y: hand.y - Math.cos(ang) * len * 0.45 };
-    ctx.beginPath(); ctx.moveTo(hand.x, hand.y); ctx.lineTo(neck.x, neck.y); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(rh.x - Math.sin(ang) * 0.06 * s, rh.y + Math.cos(ang) * 0.06 * s); ctx.lineTo(neck.x, neck.y); ctx.stroke();
     ctx.save();
     ctx.translate((neck.x + tip.x) / 2, (neck.y + tip.y) / 2);
     ctx.rotate(ang);
     ctx.beginPath();
     ctx.ellipse(0, 0, 0.13 * s, len * 0.3, 0, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(255,255,255,.25)';
+    ctx.fillStyle = 'rgba(255,255,255,.22)';
     ctx.fill();
+    if (s > 30) {
+      ctx.save();
+      ctx.clip();
+      ctx.strokeStyle = 'rgba(255,255,255,.45)';
+      ctx.lineWidth = 0.6;
+      ctx.beginPath();
+      for (let i = -3; i <= 3; i++) {
+        ctx.moveTo(i * 0.035 * s, -len * 0.3); ctx.lineTo(i * 0.035 * s, len * 0.3);
+      }
+      for (let i = -5; i <= 5; i++) {
+        ctx.moveTo(-0.13 * s, i * len * 0.05); ctx.lineTo(0.13 * s, i * len * 0.05);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 0.13 * s, len * 0.3, 0, 0, Math.PI * 2);
     ctx.strokeStyle = lk.racket;
     ctx.lineWidth = Math.max(1.5, 0.035 * s);
     ctx.stroke();
     ctx.restore();
-
-    // head: you are seen from behind, the opponent faces the camera
-    if (isAI) Looks.drawHeadFrontSmall(ctx, lk, p.x, headY, 0.13 * s);
-    else Looks.drawHeadBack(ctx, lk, p.x, headY, 0.13 * s);
+    drawArm(A1, lk.wrist !== 'none');
   }
 
   function roundRect(x, y, w, h, r) {
@@ -1456,6 +2277,60 @@
 
   // ---------- Officials drawing ----------
   const SKIN = '#e2b893';
+
+  // Player benches either side of the umpire's chair: yours nearer the camera.
+  const BENCHES = [
+    { who: 0, x: -(DW + 1.75), y: HALF - 2.7 },
+    { who: 1, x: -(DW + 1.75), y: HALF + 2.7 },
+  ];
+
+  // Axis-aligned box in court metres (x0..x1, y0..y1, z0..z1), visible faces only.
+  function box(x0, x1, y0, y1, z0, z1, top, side, end) {
+    // side facing the court (+x), the end facing the camera (y0), and the top
+    poly([[x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1]], side);
+    poly([[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]], end);
+    poly([[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]], top);
+  }
+
+  function drawBench(b) {
+    const len = 2.2, d = 0.5, sh = Looks.shade;
+    const y0 = b.y - len / 2, y1 = b.y + len / 2;
+    const x0 = b.x - d / 2, x1 = b.x + d / 2;
+    const wood = '#8a5a34';
+    // legs
+    [[y0 + 0.15], [y1 - 0.15]].forEach(([y]) => box(x0 + 0.1, x1 - 0.1, y - 0.025, y + 0.025, 0, 0.42, '#6b7280', '#9ca3af', '#4b5563'));
+    // seat + backrest (backrest on the side away from the court)
+    box(x0, x1, y0, y1, 0.42, 0.48, sh(wood, 0.15), sh(wood, -0.15), sh(wood, -0.3));
+    box(x0 - 0.06, x0, y0, y1, 0.48, 1.0, sh(wood, 0.1), sh(wood, 0.0), sh(wood, -0.25));
+    // the player's racket bag on the seat, in their colours
+    const lk = (b.who === 0 ? P : A).look;
+    const bagCol = lk.shirt, trim = lk.shorts;
+    const by0 = b.y - 0.95, by1 = b.y - 0.05;
+    box(x0 + 0.06, x1 - 0.08, by0, by1, 0.48, 0.8, sh(bagCol, 0.15), bagCol, sh(bagCol, -0.2));
+    // trim stripe and zip along the bag
+    poly([[x1 - 0.08, by0, 0.6], [x1 - 0.08, by1, 0.6], [x1 - 0.08, by1, 0.66], [x1 - 0.08, by0, 0.66]], trim);
+    const z1 = proj(x1 - 0.08, by0 + 0.05, 0.76), z2 = proj(x1 - 0.08, by1 - 0.05, 0.76);
+    ctx.strokeStyle = 'rgba(255,255,255,.7)';
+    ctx.lineWidth = Math.max(1, 0.012 * z1.s);
+    ctx.beginPath(); ctx.moveTo(z1.x, z1.y); ctx.lineTo(z2.x, z2.y); ctx.stroke();
+    // a racket handle poking out of the bag
+    const h0 = proj(b.x, by1 - 0.1, 0.8), h1 = proj(b.x + 0.05, by1 + 0.25, 0.9);
+    ctx.strokeStyle = lk.racket;
+    ctx.lineWidth = Math.max(1.5, 0.035 * h0.s);
+    ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(h0.x, h0.y); ctx.lineTo(h1.x, h1.y); ctx.stroke();
+    // a second, smaller kit bag at the other end
+    box(x0 + 0.08, x1 - 0.1, b.y + 0.35, b.y + 0.85, 0.48, 0.7, sh(trim, 0.2), trim, sh(trim, -0.2));
+    // folded towel and water bottles
+    box(x0 + 0.1, x1 - 0.1, b.y + 0.05, b.y + 0.3, 0.48, 0.53, '#f8fafc', '#e2e8f0', '#cbd5e1');
+    [b.y + 0.95, b.y + 1.03].forEach((y, i) => {
+      const bt = proj(x1 + 0.08, y, 0), tp = proj(x1 + 0.08, y, 0.24);
+      ctx.fillStyle = i ? '#38bdf8' : '#e0f2fe';
+      ctx.fillRect(bt.x - 0.035 * bt.s, tp.y, 0.07 * bt.s, bt.y - tp.y);
+      ctx.fillStyle = '#1e3a5f';
+      ctx.fillRect(bt.x - 0.025 * bt.s, tp.y - 0.03 * bt.s, 0.05 * bt.s, 0.03 * bt.s);
+    });
+  }
 
   function drawUmpire() {
     const u = S.umpire;
@@ -1599,21 +2474,30 @@
   }
 
   function draw() {
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
     ctx.clearRect(0, 0, W, H);
+    applyCamera();
     drawBackground();
     drawMarks();
+    if (S.mode === 'ceremony') drawCeremonyGround();
+    drawAimGuide();
     // painter's order: far → near
     const items = [
       { y: A.y, fn: () => drawPlayer(A, true) },
+      { y: P.y, fn: () => drawPlayer(P, S.mode === 'ceremony') },
       { y: HALF, fn: drawNet },
-      { y: P.y, fn: () => drawPlayer(P, false) },
       { y: S.ball.y + 0.01, fn: drawBall },
       { y: HALF - 0.01, fn: drawUmpire },
+      ...BENCHES.map((b) => ({ y: b.y, fn: () => drawBench(b) })),
       ...S.judges.map((j) => ({ y: j.y, fn: () => drawJudge(j) })),
     ];
     items.sort((a, b) => b.y - a.y).forEach((it) => it.fn());
     drawCalls();
-    if (S.mode !== 'menu') drawLabels();
+    drawShouts();
+    if (S.mode !== 'menu' && S.mode !== 'ceremony' && S.cam.z < 1.3) drawLabels();
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    drawConfetti();
+    drawCeremonyBanner();
     drawFlash();
   }
 
@@ -1623,6 +2507,8 @@
     last = now;
     if (S.mode !== 'menu') update(dt);
     else { updateEntity(P, dt); updateEntity(A, dt); }
+    updateCamera(dt);
+    updateConfetti(dt);
     draw();
     requestAnimationFrame(frame);
   }
@@ -1696,6 +2582,7 @@
     // Average seconds to choose a rally shot, for a given time scale and surface.
     decisionTime: (ts, surface) => 1.5 * ts * (0.7 * SURFACES[surface].air + 0.3 * SURFACES[surface].after),
     setIdleLooks(you, opp) { P.look = you; A.look = opp; },
+    ceremony,
   };
 
   window.addEventListener('keydown', (e) => {

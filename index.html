@@ -23,6 +23,7 @@
   <main>
     <div class="stage">
       <canvas id="court" width="900" height="580"></canvas>
+      <button class="primary ceremony-btn" id="ceremony-btn" hidden>Continue</button>
 
       <div class="overlay" id="overlay">
         <div class="panel" id="home-panel">
@@ -85,7 +86,7 @@
             <li><b>Slice</b>: always available. Safe and low, and it takes pace off the CPU's reply.</li>
             <li><b>Drop shot</b>: always available. Can win the point outright, but it's risky off a fast ball.</li>
             <li><b>Choose early</b>. The sooner you commit, the better your preparation and the cleaner the shot.</li>
-            <li><b>Aim</b>: left, center or right. Hitting toward the open court adds pressure, and aiming at the lines adds risk.</li>
+            <li><b>Aim</b>: the arrows send the ball left, straight or right, and a guide on the court shows where it's headed. On serve, straight goes down the middle of the box and left/right go wide or down the T. The lines add pressure and risk.</li>
           </ul>
           <button class="primary" id="start-btn">Start match</button>
         </div>
@@ -124,9 +125,9 @@
       <div class="aim-row">
         <span class="row-label">Aim</span>
         <div class="seg aim" id="aim">
-          <button data-aim="left"><kbd>←</kbd> Left</button>
-          <button data-aim="center" class="on"><kbd>↑</kbd> Center</button>
-          <button data-aim="right"><kbd>→</kbd> Right</button>
+          <button data-aim="left"><span class="aim-ico">↖</span><span class="aim-txt"><b>Left</b><small>Left side</small></span><kbd>←</kbd></button>
+          <button data-aim="center" class="on"><span class="aim-ico">↑</span><span class="aim-txt"><b>Straight</b><small>Middle</small></span><kbd>↑</kbd></button>
+          <button data-aim="right"><span class="aim-ico">↗</span><span class="aim-txt"><b>Right</b><small>Right side</small></span><kbd>→</kbd></button>
         </div>
         <span class="rally" id="rally"></span>
         <button class="sound-toggle" id="sound-toggle" aria-pressed="true">Crowd sound: On</button>

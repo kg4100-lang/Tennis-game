@@ -251,77 +251,191 @@ window.CourtsideLooks = (() => {
   }
 
   // ---------- Small heads for the match view ----------
+  // Head outline: rounded skull narrowing to a jaw and chin.
+  function headPath(c, x, y, rx, r) {
+    c.beginPath();
+    c.moveTo(x - rx, y - r * 0.1);
+    c.bezierCurveTo(x - rx, y - r * 1.32, x + rx, y - r * 1.32, x + rx, y - r * 0.1);
+    c.bezierCurveTo(x + rx, y + r * 0.55, x + r * 0.38, y + r * 1.0, x, y + r * 1.0);
+    c.bezierCurveTo(x - r * 0.38, y + r * 1.0, x - rx, y + r * 0.55, x - rx, y - r * 0.1);
+    c.closePath();
+  }
+
+  function skinFill(c, L, x, y, r) {
+    const g = c.createRadialGradient(x - r * 0.3, y - r * 0.35, r * 0.1, x, y, r * 1.25);
+    g.addColorStop(0, shade(L.skin, 0.1));
+    g.addColorStop(0.6, L.skin);
+    g.addColorStop(1, shade(L.skin, -0.18));
+    return g;
+  }
+
+  function ears(c, L, x, y, rx, r) {
+    c.fillStyle = shade(L.skin, -0.06);
+    ellipse(c, x - rx * 0.98, y + r * 0.08, r * 0.15, r * 0.24);
+    ellipse(c, x + rx * 0.98, y + r * 0.08, r * 0.15, r * 0.24);
+    if (r > 6) {
+      c.fillStyle = shade(L.skin, -0.25);
+      ellipse(c, x - rx * 0.98, y + r * 0.08, r * 0.06, r * 0.12);
+      ellipse(c, x + rx * 0.98, y + r * 0.08, r * 0.06, r * 0.12);
+    }
+  }
+
   // Back of the head (your player, seen from behind).
   function drawHeadBack(c, L, x, y, r) {
+    const rx = r * 0.86;
     c.save();
-    c.fillStyle = L.skin;
-    ellipse(c, x, y, r, r);
+    ears(c, L, x, y, rx, r);
+    c.fillStyle = skinFill(c, L, x, y, r);
+    headPath(c, x, y, rx, r);
+    c.fill();
     if (L.hair !== 'bald') {
       c.fillStyle = L.hairColor;
       if (L.hair === 'buzz') c.globalAlpha = 0.65;
-      ellipse(c, x, y - r * 0.05, r * 1.04, r * 0.98);
+      // hair covers the back of the skull down to the nape
+      c.beginPath();
+      c.moveTo(x - rx * 1.03, y + r * 0.05);
+      c.bezierCurveTo(x - rx * 1.05, y - r * 1.38, x + rx * 1.05, y - r * 1.38, x + rx * 1.03, y + r * 0.05);
+      c.quadraticCurveTo(x + rx * 0.8, y + r * 0.6, x + rx * 0.45, y + r * 0.72);
+      c.quadraticCurveTo(x, y + r * 0.62, x - rx * 0.45, y + r * 0.72);
+      c.quadraticCurveTo(x - rx * 0.8, y + r * 0.6, x - rx * 1.03, y + r * 0.05);
+      c.closePath();
+      c.fill();
       c.globalAlpha = 1;
+      // a little shine so it reads as hair, not a helmet
+      if (r > 6 && L.hair !== 'buzz') {
+        c.strokeStyle = shade(L.hairColor, 0.25);
+        c.lineWidth = Math.max(0.5, r * 0.06);
+        c.beginPath();
+        c.moveTo(x - rx * 0.5, y - r * 0.6); c.quadraticCurveTo(x - rx * 0.1, y - r * 0.85, x + rx * 0.35, y - r * 0.7);
+        c.moveTo(x - rx * 0.3, y - r * 0.2); c.quadraticCurveTo(x, y - r * 0.32, x + rx * 0.3, y - r * 0.15);
+        c.stroke();
+      }
       if (L.hair === 'curly') {
-        for (let i = 0; i < 7; i++) {
-          const a = Math.PI + (i / 6) * Math.PI;
-          ellipse(c, x + Math.cos(a) * r, y - r * 0.05 + Math.sin(a) * r, r * 0.28, r * 0.28);
+        for (let i = 0; i < 9; i++) {
+          const a = Math.PI * 0.95 + (i / 8) * Math.PI * 1.1;
+          ellipse(c, x + Math.cos(a) * rx * 1.0, y - r * 0.1 + Math.sin(a) * r * 0.95, r * 0.24, r * 0.24);
         }
       }
       if (L.hair === 'bun') ellipse(c, x, y - r * 0.95, r * 0.36, r * 0.32);
       if (L.hair === 'long') {
         c.strokeStyle = L.hairColor;
         c.lineCap = 'round';
-        c.lineWidth = r * 0.45;
-        c.beginPath(); c.moveTo(x, y + r * 0.4); c.quadraticCurveTo(x + r * 0.2, y + r * 1.1, x + r * 0.05, y + r * 1.6); c.stroke();
+        c.lineWidth = r * 0.4;
+        c.beginPath(); c.moveTo(x, y + r * 0.4); c.quadraticCurveTo(x + r * 0.25, y + r * 1.1, x + r * 0.05, y + r * 1.7); c.stroke();
+        c.fillStyle = L.headColor;
+        c.fillRect(x - r * 0.16, y + r * 0.45, r * 0.32, r * 0.14);
       }
     }
     const col = L.headColor;
     if (L.headwear === 'headband') {
       c.fillStyle = col;
-      c.fillRect(x - r * 1.02, y - r * 0.4, r * 2.04, r * 0.32);
+      c.fillRect(x - rx * 1.04, y - r * 0.45, rx * 2.08, r * 0.28);
+      c.beginPath(); c.moveTo(x - r * 0.05, y - r * 0.25); c.lineTo(x - r * 0.2, y + r * 0.15); c.lineTo(x - r * 0.06, y + r * 0.12); c.lineTo(x + r * 0.05, y - r * 0.25); c.closePath(); c.fill();
     } else if (L.headwear === 'cap' || L.headwear === 'bandana') {
       c.fillStyle = col;
-      ellipse(c, x, y - r * 0.1, r * 1.08, r * 0.95, Math.PI, Math.PI * 2);
+      ellipse(c, x, y - r * 0.12, rx * 1.1, r * 0.98, Math.PI, Math.PI * 2);
       if (L.headwear === 'cap') {
         c.fillStyle = shade(col, -0.3);
-        c.fillRect(x - r * 0.35, y - r * 0.18, r * 0.7, r * 0.12);
+        c.fillRect(x - r * 0.32, y - r * 0.2, r * 0.64, r * 0.12);
       } else {
-        c.fillStyle = col;
         c.beginPath(); c.moveTo(x, y - r * 0.1); c.lineTo(x - r * 0.25, y + r * 0.7); c.lineTo(x + r * 0.2, y + r * 0.6); c.closePath(); c.fill();
       }
     } else if (L.headwear === 'visor') {
       c.fillStyle = col;
-      c.fillRect(x - r * 1.04, y - r * 0.5, r * 2.08, r * 0.3);
+      c.fillRect(x - rx * 1.06, y - r * 0.5, rx * 2.12, r * 0.28);
     }
     c.restore();
   }
 
   // Front of the head at small size (the opponent, facing the camera).
   function drawHeadFrontSmall(c, L, x, y, r) {
+    const rx = r * 0.86;
     c.save();
-    c.fillStyle = L.skin;
-    ellipse(c, x, y, r, r);
-    if (L.hair === 'long' && L.hair !== 'bald') {
+    if (L.hair === 'long') {
       c.fillStyle = L.hairColor;
-      c.fillRect(x - r * 1.05, y - r * 0.3, r * 0.3, r * 1.1);
-      c.fillRect(x + r * 0.75, y - r * 0.3, r * 0.3, r * 1.1);
+      ellipse(c, x, y + r * 0.1, rx * 1.15, r * 1.08);
     }
-    drawHairFront(c, L, x, y + r * 0.1, r * 0.98, r, false);
-    if (L.facial === 'beard') {
-      c.fillStyle = L.hairColor;
-      ellipse(c, x, y + r * 0.55, r * 0.75, r * 0.45, 0, Math.PI);
-    }
-    if (r > 4) {
+    ears(c, L, x, y, rx, r);
+    c.fillStyle = skinFill(c, L, x, y, r);
+    headPath(c, x, y, rx, r);
+    c.fill();
+
+    const dark = shade(L.skin, -0.35);
+    if (r > 3.5) {
+      // facial hair sits under the features
+      if (L.facial === 'stubble' || L.facial === 'beard') {
+        c.save();
+        headPath(c, x, y, rx, r);
+        c.clip();
+        c.fillStyle = L.hairColor;
+        c.globalAlpha = L.facial === 'beard' ? 0.92 : 0.3;
+        c.beginPath();
+        c.moveTo(x - rx * 1.05, y + r * 0.1);
+        c.quadraticCurveTo(x, y + r * 0.42, x + rx * 1.05, y + r * 0.1);
+        c.lineTo(x + rx, y + r * 1.2); c.lineTo(x - rx, y + r * 1.2);
+        c.closePath(); c.fill();
+        c.restore();
+      }
+      // eyebrows
+      c.strokeStyle = L.hairColor === '#ece8df' ? '#8d8f94' : L.hairColor;
+      c.lineCap = 'round';
+      c.lineWidth = Math.max(0.7, r * 0.09);
+      c.beginPath();
+      c.moveTo(x - r * 0.55, y - r * 0.22); c.quadraticCurveTo(x - r * 0.36, y - r * 0.33, x - r * 0.15, y - r * 0.25);
+      c.moveTo(x + r * 0.55, y - r * 0.22); c.quadraticCurveTo(x + r * 0.36, y - r * 0.33, x + r * 0.15, y - r * 0.25);
+      c.stroke();
+      // eyes
+      [-1, 1].forEach((d) => {
+        const ex = x + d * r * 0.35, ey = y - r * 0.04;
+        if (r > 7) {
+          c.fillStyle = '#f8f5f0';
+          ellipse(c, ex, ey, r * 0.17, r * 0.09);
+          c.fillStyle = L.eyes;
+          ellipse(c, ex, ey, r * 0.08, r * 0.08);
+          c.fillStyle = '#111';
+          ellipse(c, ex, ey, r * 0.04, r * 0.04);
+          c.strokeStyle = dark; c.lineWidth = Math.max(0.5, r * 0.04);
+          c.beginPath(); c.ellipse(ex, ey, r * 0.17, r * 0.09, 0, Math.PI, Math.PI * 2); c.stroke();
+        } else {
+          c.fillStyle = '#1f1a17';
+          ellipse(c, ex, ey, r * 0.09, r * 0.07);
+        }
+      });
+      // nose
+      c.strokeStyle = dark;
+      c.lineWidth = Math.max(0.6, r * 0.06);
+      c.beginPath();
+      c.moveTo(x - r * 0.02, y - r * 0.02);
+      c.quadraticCurveTo(x + r * 0.1, y + r * 0.25, x + r * 0.02, y + r * 0.32);
+      c.lineTo(x - r * 0.1, y + r * 0.3);
+      c.stroke();
+      // mouth
+      if (L.facial === 'moustache' || L.facial === 'beard') {
+        c.fillStyle = L.hairColor;
+        c.beginPath();
+        c.ellipse(x, y + r * 0.47, r * 0.3, r * 0.09, 0, 0, Math.PI * 2);
+        c.fill();
+      }
+      c.strokeStyle = shade(L.skin, -0.45);
+      c.lineWidth = Math.max(0.6, r * 0.07);
+      c.beginPath();
+      c.moveTo(x - r * 0.2, y + r * 0.6);
+      c.quadraticCurveTo(x, y + r * 0.68, x + r * 0.2, y + r * 0.6);
+      c.stroke();
       if (L.glasses) {
-        c.fillStyle = '#111827';
-        c.fillRect(x - r * 0.7, y - r * 0.12, r * 1.4, r * 0.28);
-      } else {
-        c.fillStyle = '#1f1a17';
-        ellipse(c, x - r * 0.35, y, r * 0.1, r * 0.1);
-        ellipse(c, x + r * 0.35, y, r * 0.1, r * 0.1);
+        c.strokeStyle = '#111827';
+        c.lineWidth = Math.max(0.7, r * 0.07);
+        c.beginPath();
+        c.roundRect(x - r * 0.6, y - r * 0.16, r * 0.48, r * 0.27, r * 0.08);
+        c.roundRect(x + r * 0.12, y - r * 0.16, r * 0.48, r * 0.27, r * 0.08);
+        c.moveTo(x - r * 0.12, y - r * 0.05); c.lineTo(x + r * 0.12, y - r * 0.05);
+        c.stroke();
+        c.fillStyle = 'rgba(30,41,59,.35)';
+        c.fill();
       }
     }
-    drawHeadwearFront(c, L, x, y + r * 0.1, r * 0.98, r);
+    drawHairFront(c, L, x, y + r * 0.1, rx * 1.02, r, false);
+    drawHeadwearFront(c, L, x, y + r * 0.1, rx * 1.02, r);
     c.restore();
   }
 

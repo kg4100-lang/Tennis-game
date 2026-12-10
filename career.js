@@ -302,6 +302,7 @@ window.CourtsideCareer = (() => {
       looks: [pl.look, oppLook],
       attr: pl.attr,
       title: `${cur.name} · ${matchLabel(cur)}`,
+      isFinal: ['Final', 'Gold medal match'].includes(matchLabel(cur)),
       onEnd: (res) => afterMatch(res, opp, oppRank),
     });
   }
@@ -380,6 +381,7 @@ window.CourtsideCareer = (() => {
       finish = { pts: t.pts[cur.round], cash: t.cash[cur.round] };
     }
 
+    const cer = finish ? ceremonyFor(cur, t, res, opp, finish) : null;
     if (finish) {
       if (finish.pts) pl.pointsLog.push({ abs: absWeek(), pts: finish.pts });
       pl.money += finish.cash;
@@ -399,7 +401,45 @@ window.CourtsideCareer = (() => {
     pl.bestRank = Math.min(pl.bestRank, rankAfter);
     persist();
     const rankLine = finish ? `ATP ranking: #${rankBefore} → <b>#${rankAfter}</b>${rankAfter < rankBefore ? ' ▲' : rankAfter > rankBefore ? ' ▼' : ''}` : '';
-    renderResult(res, headline, lines, rankLine);
+    const showResult = () => renderResult(res, headline, lines, rankLine);
+    if (cer) Game.ceremony({ ...cer, onDone: showResult });
+    else showResult();
+  }
+
+  // Who lifts the trophy when your tournament ends: you, the player who beat you in
+  // the final, or (if you went out earlier) whoever goes on to win it.
+  const MEDAL_COL = { gold: '#f5c542', silver: '#cbd5e1', bronze: '#c47a3d' };
+  function ceremonyFor(cur, t, res, opp, finish) {
+    const pl = save.player;
+    const me = { look: pl.look, name: pl.name };
+    const them = { look: opp.look, name: opp.name };
+    const used = new Set(cur.opps);
+    const someoneElse = (lo, hi) => {
+      if (Math.random() < 0.4) return them; // the player who beat you goes all the way
+      const p = profile(pickFromRange(lo, hi, 1, used));
+      return { look: p.look, name: p.name };
+    };
+    const title = `${cur.name}${cur.name.includes(String(year())) ? '' : ` ${year()}`}`;
+    if (t.kind === 'olympics') {
+      const where = `Olympic tennis · ${cur.city}`;
+      if (finish.medal === 'gold') return { surface: cur.surface, champ: me, runner: them, medals: [MEDAL_COL.gold, MEDAL_COL.silver], title: where, champLine: `GOLD: ${me.name}`, sub: `Silver: ${them.name}` };
+      if (finish.medal === 'silver') return { surface: cur.surface, champ: them, runner: me, medals: [MEDAL_COL.gold, MEDAL_COL.silver], title: where, champLine: `GOLD: ${them.name}`, sub: `Silver: ${me.name}` };
+      if (finish.medal === 'bronze') return { surface: cur.surface, champ: me, runner: null, medals: [MEDAL_COL.bronze], title: where, champLine: `BRONZE: ${me.name}`, sub: 'Olympic medallist' };
+      const g = someoneElse(1, 12);
+      return { surface: cur.surface, champ: g, runner: null, medals: [MEDAL_COL.gold], title: where, champLine: `GOLD: ${g.name}`, sub: 'Olympic champion' };
+    }
+    const trophy = t.kind === 'finals' ? { shape: 'finals', size: 1.3, color: '#d7dde5' }
+      : cur.tier === 'gs' ? (cur.name.includes('Wimbledon')
+        ? { shape: 'cup', size: 1.45, color: '#e9c46a', lid: true }
+        : { shape: 'cup', size: 1.45, color: '#d7dde5' })
+        : { shape: 'cup', size: cur.tier === 'm1000' ? 1.2 : cur.tier === 'atp500' ? 1.1 : 0.95, color: cur.tier === 'challenger' ? '#cfa76a' : '#d7dde5' };
+    const base = { surface: cur.surface, trophy, title };
+    const lostFinal = !res.won && (t.kind === 'finals' ? cur.stage === 'f' : cur.round === t.rounds - 1);
+    if (finish.title) return { ...base, champ: me, runner: them, champLine: `CHAMPION: ${me.name}`, sub: `Runner-up: ${them.name}` };
+    if (lostFinal) return { ...base, champ: them, runner: me, champLine: `CHAMPION: ${them.name}`, sub: `Runner-up: ${me.name}` };
+    const lo = t.kind === 'finals' ? 1 : t.field[0];
+    const c = someoneElse(lo, lo + (t.kind === 'finals' ? 7 : 12));
+    return { ...base, champ: c, runner: null, champLine: `CHAMPION: ${c.name}`, sub: `${cur.name} winner` };
   }
 
   // ---------- Screens ----------
@@ -488,6 +528,7 @@ window.CourtsideCareer = (() => {
     wireHome();
 
     const redraw = () => {
+      if (!$('#cr-portrait')) return; // creator already closed
       portraitCanvas($('#cr-portrait'), draft.look);
       $('#cr-preview-name').textContent = draft.name.trim() || 'Your name';
       $('#cr-style-desc').textContent = STYLES[draft.style].desc + ' ' + attrSummary(styleAttrs(draft.style, draft.age));

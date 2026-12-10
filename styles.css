@@ -428,3 +428,19 @@ canvas#court {
 .city { font-size: 12.5px; align-self: center; }
 .bracket li.muted-li { background: none; border-color: transparent; }
 .upcoming .tier-tag { font-size: 10.5px; padding: 1px 6px; margin-left: 4px; }
+
+/* Aim buttons: direction arrow + what it means right now */
+.seg.aim button { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; text-align: left; }
+.seg.aim .aim-ico { font-size: 20px; line-height: 1; width: 18px; text-align: center; }
+.seg.aim .aim-txt { display: flex; flex-direction: column; line-height: 1.15; }
+.seg.aim .aim-txt b { font-size: 13px; }
+.seg.aim .aim-txt small { font-size: 11px; opacity: .75; white-space: nowrap; }
+.seg.aim kbd { margin-left: 2px; }
+@media (max-width: 640px) {
+  .seg.aim button { padding: 5px 8px; gap: 5px; }
+  .seg.aim kbd { display: none; }
+}
+
+/* Trophy ceremony */
+.ceremony-btn { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); width: auto; padding: 10px 28px; z-index: 5; box-shadow: 0 6px 20px rgba(0,0,0,.4); }
+.ceremony-btn[hidden] { display: none; }
