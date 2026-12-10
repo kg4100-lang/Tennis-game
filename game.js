@@ -644,6 +644,7 @@
 
   function startPoint() {
     S.lastCall = null;
+    S.hitAt = null;
     const key = `${S.score.sets.length}:${S.score.games.join('-')}`;
     if (key !== S.chKey) { S.chKey = key; S.challenges = [3, 3]; } // 3 reviews each, every game
     S.pointWinner = null;
@@ -795,6 +796,81 @@
 
   // Arm/racket keyframes for the service motion. dx is toward the racket side (×racketSide),
   // h is relative to shoulder height. Returns the interpolated pose at time t.
+  // ---------- Groundstrokes ----------
+  // Keyframes around the moment of contact (t = 0, in seconds): take the racket back
+  // as the ball comes, drop the head, swing through with the arm extended at contact,
+  // then follow through. Hands are [toward the hitting side, height vs shoulders],
+  // ang is the racket angle (0 = straight up, + = out to the hitting side).
+  const SWING_BEFORE = 0.62, SWING_AFTER = 0.6;
+  const READY = [[0.2, -0.45], [0.04, -0.42], 0.9, 0.04, 0, 0];
+  const STROKES = {
+    // topspin forehand: unit turn with the off hand pointing at the ball, racket loops
+    // back and drops, meets the ball out in front, then wraps over the other shoulder
+    fh: [
+      [-SWING_BEFORE, ...READY],
+      [-0.22, [0.5, -0.12], [0.2, -0.06], 1.9, 0.1, 0, 0.05],
+      [-0.08, [0.5, -0.44], [0.05, -0.16], 2.75, 0.12, 0, 0.02],
+      [0, [0.66, -0.26], [-0.12, -0.2], 1.55, 0.1, 0, -0.02],
+      [0.16, [0.05, 0.1], [-0.3, -0.24], -0.9, 0.07, 0.02, -0.06],
+      [0.32, [-0.3, 0.16], [-0.32, -0.2], -2.4, 0.05, 0, -0.06],
+      [SWING_AFTER, ...READY],
+    ],
+    // two-handed backhand: both hands on the grip the whole way, finishing high
+    bh: [
+      [-SWING_BEFORE, ...READY],
+      [-0.22, [0.46, -0.14], [0.37, -0.16], 1.9, 0.1, 0, 0.05],
+      [-0.08, [0.48, -0.42], [0.4, -0.44], 2.75, 0.12, 0, 0.02],
+      [0, [0.62, -0.27], [0.52, -0.29], 1.55, 0.1, 0, -0.02],
+      [0.16, [0.06, 0.1], [0.0, 0.06], -0.8, 0.07, 0.02, -0.06],
+      [0.32, [-0.22, 0.2], [-0.28, 0.14], -2.5, 0.05, 0, -0.06],
+      [SWING_AFTER, ...READY],
+    ],
+    // slice: racket high and open behind, cuts down through the ball, finishes out in front
+    slice: [
+      [-SWING_BEFORE, ...READY],
+      [-0.24, [0.46, 0.12], [0.12, -0.06], 0.55, 0.12, 0, 0.04],
+      [0, [0.62, -0.22], [-0.24, -0.14], 1.45, 0.14, 0, 0],
+      [0.2, [0.32, -0.3], [-0.46, -0.1], 0.35, 0.1, 0, -0.03],
+      [0.34, [0.28, -0.32], [-0.44, -0.12], 0.3, 0.08, 0, -0.02],
+      [SWING_AFTER, ...READY],
+    ],
+    // drop shot: a short, soft version of the slice
+    drop: [
+      [-SWING_BEFORE, ...READY],
+      [-0.22, [0.4, 0.02], [0.1, -0.1], 0.7, 0.1, 0, 0.03],
+      [0, [0.52, -0.24], [-0.2, -0.2], 1.35, 0.14, 0, 0],
+      [0.2, [0.44, -0.3], [-0.3, -0.18], 0.75, 0.12, 0, 0],
+      [SWING_AFTER, ...READY],
+    ],
+  };
+
+  function strokePose(e) {
+    const who = e === P ? 0 : 1;
+    let t, key;
+    if (e.swing > 0) {
+      t = (1 - e.swing) * SWING_AFTER;
+      key = e.stroke;
+    } else if (S.hitAt && S.hitAt.who === who && !e.serve) {
+      t = S.time - S.hitAt.at;
+      if (t < -SWING_BEFORE || t >= 0) return null;
+      // your racket goes back for the shot you picked; the CPU shapes up for a drive
+      const ch = who === 0 && S.decision && S.decision.choice;
+      key = ch ? { forehand: 'fh', backhand: 'bh', slice: 'slice', drop: 'drop' }[ch] : e.side;
+    } else return null;
+    const K = STROKES[key] || STROKES[e.side] || STROKES.fh;
+    // + is toward the hitting side on screen (mirrors for backhands and for the CPU)
+    const sg = (e.side === 'fh') === (e === P) ? 1 : -1;
+    let i = 0;
+    while (i < K.length - 2 && t > K[i + 1][0]) i++;
+    const a = K[i], b = K[i + 1];
+    const k = smooth((t - a[0]) / (b[0] - a[0]));
+    const L2 = (p, q) => [lerp(p[0], q[0], k), lerp(p[1], q[1], k)];
+    return {
+      rh: L2(a[1], b[1]), th: L2(a[2], b[2]), ang: sg * lerp(a[3], b[3], k),
+      crouch: lerp(a[4], b[4], k), lift: lerp(a[5], b[5], k), lean: sg * lerp(a[6], b[6], k),
+    };
+  }
+
   function servePose(e) {
     const sv = e.serve;
     const sg = racketSide(e);
@@ -1007,6 +1083,7 @@
     addSeg(o.from, { ...o.bounce, z: 0 }, d1, o.peak1, () => mark(o.bounce));
     addSeg(o.bounce, o.contact, d2, o.peak2, () => (r === 0 ? playerContact() : aiContact()));
     S.incoming = o.inc;
+    S.hitAt = { who: r, at: S.time + o.total };
 
     if (r === 0) {
       const side = o.contact.x >= P.x - 0.1 ? 'fh' : 'bh';
@@ -1061,6 +1138,7 @@
 
     P.swing = 1;
     P.side = d.side;
+    P.stroke = { forehand: 'fh', backhand: 'bh', slice: 'slice', drop: 'drop' }[d.choice];
     const shot = d.choice, prep = d.prep, p = inc.pressure;
     const lateness = 1 - prep;
     const aimRisk = S.aim === 'center' ? 0 : 0.04;
@@ -1235,6 +1313,7 @@
 
     const kindGuess = inc.pressure > 0.62 ? 'slice' : 'drive';
     if (Math.random() < miss) {
+      A.stroke = kindGuess === 'slice' ? 'slice' : A.side;
       S.stats[1].errors++;
       errorFlight(1, kindGuess, (type) => {
         const msg = inc.kind === 'serve'
@@ -1284,6 +1363,7 @@
 
     const dropWin = kind === 'drop' ? 0.12 + 0.2 * sk : 0;
     if (kind === 'drop') say(`${OPP()} tries a drop shot!`);
+    A.stroke = kind === 'drive' ? A.side : kind;
     shoot(1, kind, pr, aimX, dropWin, kind);
   }
 
@@ -1416,7 +1496,7 @@
     } else {
       e.moving = Math.max(0, e.moving - dt * 5);
     }
-    if (e.swing > 0) e.swing = Math.max(0, e.swing - dt / 0.38);
+    if (e.swing > 0) e.swing = Math.max(0, e.swing - dt / SWING_AFTER);
     if (e.cel) e.cel.t += dt;
   }
 
@@ -2265,12 +2345,14 @@
     const lat = (e.dirX || 0) * mv;          // sideways part of the run (screen x)
     const bob = Math.abs(Math.cos(e.phase)) * (0.02 + 0.045 * run) * mv;
     // athletic ready stance: knees bent, a little lower when standing still
-    const pose = e.serve && !(e.swing > 0) ? servePose(e) : (e.cel && !(e.swing > 0) ? celebPose(e) : null);
+    const pose = e.serve && !(e.swing > 0) ? servePose(e)
+      : strokePose(e) || (e.cel && !(e.swing > 0) ? celebPose(e) : null);
     const kneel = !!(pose && pose.kneel);
     const crouch = pose ? pose.crouch : 0.04 * (1 - mv) + (e.swing > 0 ? 0.03 : 0);
     const jump = pose ? pose.lift : 0;
     const hipH = kneel ? 0.56 : 0.95 - crouch + bob + jump;
     if (!pose) lean = lat * (0.1 + 0.12 * run);
+    else if (pose.lean) lean = pose.lean + lat * 0.08; // weight shifts through the stroke
 
     // ----- legs -----
     const legs = [-1, 1].map((side) => {
