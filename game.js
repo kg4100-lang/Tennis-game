@@ -1331,7 +1331,11 @@
       e.x += (dx / d) * step;
       e.y += (dy / d) * step;
       e.moving = Math.min(1, e.moving + dt * 6);
-      e.phase += step * 3.2;
+      // short quick steps when adjusting, long strides when sprinting
+      const stride = clamp(0.75 + e.v * 0.2, 0.9, 2.2);
+      e.phase += step * (Math.PI * 2) / stride;
+      e.dirX = lerp(e.dirX || 0, dx / d, 1 - Math.exp(-dt * 12));
+      e.run = clamp((e.v - 1.6) / 1.8, 0, 1); // 0 = shuffle, 1 = flat-out sprint
     } else {
       e.moving = Math.max(0, e.moving - dt * 5);
     }
@@ -1419,7 +1423,8 @@
     switch (c.kind) {
       case 'point':
         if (t > 1.6) return null;
-        return { rh: [0.2, -0.45], th: [-0.2, 0.32 + pump(9) * 0.1], ang: sg * 0.9, crouch: 0.02, lift: 0 };
+        // a clenched fist pulled in at chest height ("come on!"), not raised in the air
+        return { rh: [0.22, -0.45], th: [-0.1, -0.12 - pump(8) * 0.1], ang: sg * 0.9, crouch: 0.07, lift: 0 };
       case 'game':
       case 'set': {
         const big = c.kind === 'set' ? 1.4 : 1;
@@ -1929,7 +1934,9 @@
     const s = p.s;
     const lk = e.look;
     const shade = Looks.shade;
-    const P = (dx, h) => ({ x: p.x + dx * s, y: p.y - h * s });
+    // the upper body leans into the direction of the run
+    let lean = 0;
+    const P = (dx, h) => ({ x: p.x + (dx + lean * Math.max(0, h - 0.9)) * s, y: p.y - h * s });
     const outline = 'rgba(0,0,0,.28)';
     const skinDark = shade(lk.skin, -0.14);
 
@@ -1940,29 +1947,39 @@
     ctx.fill();
 
     const mv = e.moving;
-    const st = Math.sin(e.phase) * 0.16 * mv;
-    const bob = Math.abs(Math.cos(e.phase)) * 0.025 * mv;
+    const run = (e.run || 0) * mv;           // how hard they are running
+    const lat = (e.dirX || 0) * mv;          // sideways part of the run (screen x)
+    const bob = Math.abs(Math.cos(e.phase)) * (0.02 + 0.045 * run) * mv;
     // athletic ready stance: knees bent, a little lower when standing still
     const pose = e.serve && !(e.swing > 0) ? servePose(e) : (e.cel && !(e.swing > 0) ? celebPose(e) : null);
     const kneel = !!(pose && pose.kneel);
     const crouch = pose ? pose.crouch : 0.04 * (1 - mv) + (e.swing > 0 ? 0.03 : 0);
     const jump = pose ? pose.lift : 0;
     const hipH = kneel ? 0.56 : 0.95 - crouch + bob + jump;
-    const lift = (ph) => Math.max(0, Math.sin(ph)) * 0.08 * mv;
+    if (!pose) lean = lat * (0.1 + 0.12 * run);
 
     // ----- legs -----
     const legs = [-1, 1].map((side) => {
-      const off = side === -1 ? st : -st;
       const hip = P(side * 0.1, hipH);
       if (kneel) {
         // kneeling: knees on the court, shins hidden behind
         const knee = P(side * 0.15, 0.06);
         return { side, hip, knee, ankle: P(side * 0.17, 0.1) };
       }
-      const ankle = P(side * 0.15 + off, 0.07 + jump + lift(e.phase + (side === -1 ? 0 : Math.PI)));
-      // knees flex slightly forward/outward in the ready stance
+      // running gait: one foot pushes off the court while the other swings through,
+      // heel kicking up behind and the knee driving forward
+      const ph = e.phase + (side === -1 ? 0 : Math.PI);
+      const air = Math.max(0, Math.sin(ph)) * mv;       // this leg is off the ground
+      const reach = Math.cos(ph) * mv;                   // where the foot is in the stride
+      const ax = side * (0.15 + 0.03 * mv) + reach * lat * (0.12 + 0.12 * run);
+      const ankle = P(ax, 0.07 + jump + air * (0.1 + 0.2 * run));
+      // knees flex forward/outward in the ready stance, and bend hard on the swinging leg
       const flex = 0.02 + crouch * 0.6;
-      const knee = { x: lerp(hip.x, ankle.x, 0.5) + side * flex * s, y: lerp(hip.y, ankle.y, 0.5) };
+      const kneeUp = air * (0.05 + 0.1 * run);
+      const knee = {
+        x: lerp(hip.x, ankle.x, 0.5) + (side * flex + lat * air * 0.08) * s,
+        y: lerp(hip.y, ankle.y, 0.5) - kneeUp * s,
+      };
       return { side, hip, knee, ankle };
     });
     legs.forEach(({ hip, knee, ankle }) => {
@@ -2043,13 +2060,14 @@
       hand = P(sgn * (0.5 - 0.66 * t), shH - 0.42 + 0.48 * t * t);
       ang = sgn * lerp(-1.3, 2.1, e.swing);
     } else {
-      hand = P(sgn * 0.2, shH - 0.45);
+      // racket arm pumps a little with the stride, racket kept up
+      hand = P(sgn * 0.2, shH - 0.45 - Math.sin(e.phase) * 0.08 * mv * (0.4 + run));
       ang = sgn * (0.9 + Math.sin(S.time * 2) * 0.05);
     }
     const offHand = pose ? P(sgn * pose.th[0], shH + pose.th[1])
       : e.swing > 0
       ? P(-sgn * (0.36 + 0.08 * e.swing), shH - 0.2 - 0.12 * (1 - e.swing))
-      : (mv > 0.3 || !isAI) ? P(-sgn * 0.27, shH - 0.5 + Math.sin(e.phase) * 0.04 * mv)
+      : (mv > 0.3 || !isAI) ? P(-sgn * (0.25 + 0.03 * run), shH - 0.5 + Math.sin(e.phase) * (0.05 + 0.08 * run) * mv)
         : P(sgn * 0.04, shH - 0.42); // ready position: off hand on the racket throat
     const arm = (sh, hd, out) => {
       const { j: elbow, end } = joint(sh, hd, 0.3 * s, 0.28 * s, out);
