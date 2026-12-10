@@ -286,6 +286,19 @@ canvas#court {
 .sound-toggle[aria-pressed="false"] { color: var(--muted); }
 .sound-toggle[aria-pressed="true"]::before { content: "♪ "; color: var(--accent); }
 .rally { margin-left: auto; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.challenge-btn {
+  display: inline-flex; align-items: center; gap: 7px;
+  border: 1px solid var(--line); background: var(--panel-2);
+  border-radius: 999px; padding: 5px 12px; font-size: 13px; font-weight: 700;
+  cursor: pointer; white-space: nowrap;
+}
+.challenge-btn[hidden] { display: none; }
+.challenge-btn small { color: var(--muted); font-weight: 600; }
+.challenge-btn kbd { font-size: 11px; padding: 0 5px; border: 1px solid var(--line); border-radius: 4px; color: var(--muted); }
+.challenge-btn:disabled { opacity: .5; cursor: default; }
+.challenge-btn.live { border-color: #38bdf8; color: #e0f2fe; background: #0c3350; animation: chPulse 1s ease-in-out infinite; }
+.challenge-btn.live small { color: #bae6fd; }
+@keyframes chPulse { 50% { box-shadow: 0 0 0 4px rgba(56,189,248,.25); } }
 
 @media (max-width: 640px) {
   .topbar { flex-direction: column; align-items: stretch; }

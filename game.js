@@ -105,6 +105,12 @@
     confetti: [],
     cer: null, // trophy ceremony in progress
     pointWinner: null,
+    challenges: [3, 3], // reviews left this game: you, CPU
+    chKey: null,
+    lastCall: null,     // the line call that ended the last ball, for a review
+    review: null,       // review in progress
+    matchTime: 0,       // seconds on the courtside clock
+    lastServe: null,    // { kmh, who } for the speed board
     judges: [
       { x: -6.5, y: 1.6 }, { x: 6.5, y: 1.6 },
       { x: -6.6, y: L - 1.6 }, { x: 6.6, y: L - 1.6 },
@@ -533,6 +539,13 @@
       }
     });
     $('#serve-row').classList.toggle('hidden', S.mode !== 'playerServe');
+    const ch = $('#challenge-btn');
+    if (ch) {
+    ch.hidden = S.mode === 'menu' || S.mode === 'ceremony';
+    ch.disabled = !canChallenge(0);
+    ch.classList.toggle('live', canChallenge(0));
+    $('#challenge-left').textContent = `${S.challenges[0]} left · ${S.names.short[1]} ${S.challenges[1]}`;
+    }
     updateAimLabels();
     $('#serve-label').textContent = S.serveNum === 1 ? '1st serve' : '2nd serve';
     if (S.mode !== 'playerServe' && !d) timerFill.style.width = '0';
@@ -596,6 +609,11 @@
     $('#quit-btn').hidden = false;
     umpireSay('Ready… play!', 2);
     S.score = newScore();
+    S.matchTime = 0;
+    S.lastServe = null;
+    S.lastCall = null;
+    S.review = null;
+    S.chKey = null;
     S.stats = newStats();
     S.longest = 0;
     S.server = 0;
@@ -613,6 +631,8 @@
     P.cel = A.cel = null;
     S.handshake = false;
     S.cer = null;
+    S.review = null;
+    S.lastCall = null;
     S.confetti = [];
     $('#ceremony-btn').hidden = true;
     $('#quit-btn').hidden = true;
@@ -623,6 +643,9 @@
   }
 
   function startPoint() {
+    S.lastCall = null;
+    const key = `${S.score.sets.length}:${S.score.games.join('-')}`;
+    if (key !== S.chKey) { S.chKey = key; S.challenges = [3, 3]; } // 3 reviews each, every game
     S.pointWinner = null;
     S.handshake = false;
     P.cel = A.cel = null;
@@ -710,6 +733,7 @@
     const e = srv === 0 ? P : A;
     if (S.mode !== (srv === 0 ? 'playerServe' : 'aiServe')) return;
     S.mode = 'serving';
+    S.lastCall = null;
     updateButtons();
     const tz = TOSS[kind];
     const c = serveContact(e, kind);
@@ -828,6 +852,10 @@
     const sp = SERVES[kind];
     const deuce = isDeuceSide();
     S.ball = { ...from, visible: true };
+    // speed gun: flat serves are fastest, second serves slower, better servers hit harder
+    const base = { flat: 196, slice: 178, kick: 160 }[kind];
+    const power = srv === 0 ? skillMod('serve') * 40 : (S.skill - 0.5) * 24;
+    S.lastServe = { who: srv, kmh: Math.round(base + power - (S.serveNum === 2 ? 14 : 0) + rand(-7, 7)) };
     const sign = srv === 0 ? (deuce ? -1 : 1) : (deuce ? 1 : -1);
     const toward = srv === 0 ? 1 : -1;
     let bx;
@@ -850,12 +878,16 @@
     if (Math.random() < faultChance) {
       const r = Math.random();
       const done = () => {
+        S.mode = 'pointOver'; // the ball is dead: time to challenge before the next serve
         flash('FAULT', '#fbbf24');
         if (r < 0.45) umpireSay('Fault', 1.6);
         if (S.serveNum === 1) {
           S.serveNum = 2;
           say(`Fault on the ${sp.name}.`);
-          later(1100, setupServe);
+          const c = S.lastCall;
+          if (c && c.challenger === srv) { c.fault1 = true; aiMaybeChallenge(); updateButtons(); }
+          // a little longer to think about a challenge when the call went against you
+          later(canChallenge(0) ? 2000 : 1100, () => { if (S.mode !== 'review') setupServe(); });
         } else {
           S.stats[srv].df++;
           pointTo(1 - srv, `Double fault by ${srv === 0 ? 'you' : OPP()}.`);
@@ -866,10 +898,20 @@
           addSeg(S.ball, { x: S.ball.x, y: HALF - toward * 0.8, z: 0 }, 0.3, 0.05, done);
         });
       } else {
-        const fx = r < 0.75 ? bx : sign * (SW + rand(0.2, 0.9));
-        const fy = r < 0.75 ? HALF + toward * (SVC + rand(0.3, 1.3)) : by;
+        const deep = r < 0.75;
+        let fx = deep ? bx : sign * (SW + rand(0.2, 0.9));
+        let fy = deep ? HALF + toward * (SVC + rand(0.3, 1.3)) : by;
+        // sometimes it's tight: just past the line, or the judge has missed it touching
+        if (Math.random() < 0.35) {
+          const dd = Math.random() < 0.3 ? rand(0, 0.03) : rand(0.04, 0.1);
+          if (deep) fy = HALF + toward * (SVC + dd); else fx = sign * (SW + dd);
+        }
+        const fault = makeCall(fx, fy, 'out', srv, 'serve',
+          deep ? { axis: 'y', at: HALF + toward * SVC, out: toward, name: 'service line' }
+            : { axis: 'x', at: sign * SW, out: sign, name: 'sideline' });
         addSeg(from, { x: fx, y: fy, z: 0 }, total * 0.7, sp.peak, () => {
           mark({ x: fx, y: fy });
+          S.lastCall = fault;
           callLine(fx, fy, 'FAULT!');
           done();
           addSeg(S.ball, { x: fx * 1.3, y: fy + toward * 5, z: 0.3 }, total * 0.6, 0.5);
@@ -914,6 +956,24 @@
     o.total = d1 + d2; // this is the time you get to choose your shot
 
     if (o.unreachable) {
+      let call = null;
+      if (o.kind !== 'drop') {
+        const base = r === 0 ? 0 : L;
+        if (Math.random() < 0.3) {
+          // close to the line: called in, but it might have been just out
+          const dd = Math.random() < 0.7 ? rand(-0.05, 0.03) : rand(0.04, 0.08);
+          if (o.kind === 'serve') o.bounce.y = HALF + dir * (SVC + dd);
+          else o.bounce.x = (Math.sign(o.bounce.x) || 1) * (SW + dd);
+        }
+        const bx = o.bounce.x, by = o.bounce.y;
+        const sx = Math.sign(bx) || 1;
+        const lineY = o.kind === 'serve'
+          ? { axis: 'y', at: HALF + dir * SVC, out: dir, name: 'service line' }
+          : { axis: 'y', at: base, out: dir, name: 'baseline' };
+        const dY = (by - lineY.at) * dir, dX = Math.abs(bx) - SW;
+        call = makeCall(bx, by, 'in', r, o.kind === 'serve' ? 'serve' : 'rally',
+          dX > dY ? { axis: 'x', at: sx * SW, out: sx, name: 'sideline' } : lineY);
+      }
       const finish = () => {
         S.stats[1 - r].winners++;
         if (o.kind === 'serve') S.stats[1 - r].aces++;
@@ -921,6 +981,7 @@
       };
       addSeg(o.from, { ...o.bounce, z: 0 }, d1, o.peak1, () => {
         mark(o.bounce);
+        if (call) S.lastCall = call;
         flash(o.kind === 'serve' ? 'ACE!' : 'WINNER!', r === 1 ? '#d9f24a' : '#f87171');
         if (o.kind === 'drop') {
           const b2 = { x: o.bounce.x * 1.05, y: o.bounce.y + dir * 1.3 };
@@ -1097,8 +1158,20 @@
         bx = pick([-1, 1]) * (SW + rand(0.25, 1.3));
         by = HALF + dir * rand(kind === 'drop' ? 1.5 : 5, kind === 'drop' ? 3 : 10);
       }
+      // now and then it's tight: just out, or actually clipping the line
+      if (Math.random() < 0.3) {
+        const dd = Math.random() < 0.3 ? rand(0, 0.03) : rand(0.04, 0.11);
+        if (Math.abs(bx) > SW) bx = Math.sign(bx) * (SW + dd);
+        else by = farBase + dir * dd;
+      }
+      const dX = Math.abs(bx) - SW, dY = (by - farBase) * dir;
+      const sx = Math.sign(bx) || 1;
+      const outCall = makeCall(bx, by, 'out', hitter, 'rally', dX > dY
+        ? { axis: 'x', at: sx * SW, out: sx, name: 'sideline' }
+        : { axis: 'y', at: farBase, out: dir, name: 'baseline' });
       addSeg(from, { x: bx, y: by, z: 0 }, dur * 0.75, kind === 'slice' ? 0.7 : 1.4, () => {
         mark({ x: bx, y: by });
+        S.lastCall = outCall;
         callLine(bx, by, 'OUT!');
         done();
         addSeg(S.ball, { x: bx * 1.2, y: by + dir * 4, z: 0.3 }, dur * 0.5, 0.4);
@@ -1231,6 +1304,8 @@
   }
 
   function pointTo(w, msg, big = false) {
+    const lc = S.lastCall;
+    if (lc && !lc.orig) lc.orig = { w, msg, big };
     S.mode = 'pointOver';
     S.decision = null;
     updateButtons();
@@ -1252,13 +1327,15 @@
     }
     say(msg + suffix);
     renderScore();
+    if (lc && lc.challenger === 1 && !lc.reviewed) aiMaybeChallenge();
     if (ev === 'match') {
       S.mode = 'over';
       // celebrate first, then walk to the net to shake hands with the opponent
       const c = (w === 0 ? P : A).cel;
       later(c.round ? 2500 : S.isFinal ? 3900 : 4000, handshake);
     } else {
-      later(ev && ev !== 'point' ? 2300 : 1700, startPoint);
+      // a bit longer to decide on a challenge when the call went against you
+      later((ev && ev !== 'point' ? 2300 : 1700) + (canChallenge(0) ? 900 : 0), startPoint);
     }
   }
 
@@ -1341,6 +1418,213 @@
     }
     if (e.swing > 0) e.swing = Math.max(0, e.swing - dt / 0.38);
     if (e.cel) e.cel.t += dt;
+  }
+
+  // ---------- Challenges (electronic line review) ----------
+  const BALL_R = 0.033; // a ball touching any part of the line is in
+
+  // A line call on the ball that ended the rally. d = how far the ball's centre is
+  // past the outside edge of the line (negative = inside the court).
+  function makeCall(x, y, called, challenger, kind, line) {
+    const d = line.axis === 'x' ? (x - line.at) * line.out : (y - line.at) * line.out;
+    return {
+      x, y, called, challenger, kind, line, d, truthIn: d <= BALL_R,
+      snap: { score: JSON.parse(JSON.stringify(S.score)), stats: JSON.parse(JSON.stringify(S.stats)), server: S.server, serveNum: S.serveNum },
+    };
+  }
+
+  function canChallenge(who) {
+    const c = S.lastCall;
+    return !!(c && c.challenger === who && !c.reviewed && (c.orig || c.fault1) &&
+      S.challenges[who] > 0 && !S.handshake &&
+      !['review', 'menu', 'ceremony', 'serving', 'rally'].includes(S.mode));
+  }
+
+  // The CPU challenges tight calls more often than obvious ones.
+  function aiMaybeChallenge() {
+    const c = S.lastCall;
+    if (!canChallenge(1)) return;
+    const gap = Math.abs(c.d - BALL_R);
+    const chance = gap < 0.04 ? 0.6 : gap < 0.1 ? 0.3 : 0.03;
+    if (Math.random() < chance) later(650, () => { if (S.lastCall === c) challenge(1); });
+  }
+
+  function challenge(who) {
+    if (!canChallenge(who)) return;
+    const c = S.lastCall;
+    c.reviewed = true;
+    S.timers = []; S.segs = []; S.decision = null;
+    P.serve = A.serve = null;
+    P.cel = A.cel = null;
+    S.pointWinner = null;
+    S.confetti = [];
+    S.flash = null;
+    S.mode = 'review';
+    S.review = { t: 0, c, who };
+    S.cheer = { age: 0, dur: 3.2, power: 0.35 }; // the crowd claps the ball in
+    umpireSay(`${S.names.call[who]} is challenging the call on the ${c.line.name}.`, 3.4);
+    say(who === 0 ? `You challenge the ${c.called === 'out' ? 'OUT' : 'IN'} call. Checking the replay…`
+      : `${OPP()} challenges the call. Checking the replay…`);
+    updateButtons();
+    later(4300, finishReview);
+  }
+
+  function finishReview() {
+    const r = S.review;
+    if (!r) return;
+    S.review = null;
+    const { c, who } = r;
+    const overturned = c.called === 'out' ? c.truthIn : !c.truthIn;
+    if (!overturned) S.challenges[who]--; // a correct challenge isn't used up
+    // wind the score back to before the call, then play it out properly
+    S.score = c.snap.score; S.stats = c.snap.stats; S.server = c.snap.server;
+    renderScore();
+    const nm = who === 0 ? 'You' : OPP();
+    if (overturned) {
+      flash('CALL OVERTURNED', '#38bdf8');
+      if (c.called === 'out') {
+        S.stats[who].winners++;
+        if (c.kind === 'serve') S.stats[who].aces++;
+        pointTo(who, c.kind === 'serve'
+          ? `Overturned! The serve clipped the ${c.line.name}. Ace${who === 0 ? ' for you' : ` for ${OPP()}`}.`
+          : `Overturned! The ball caught the ${c.line.name}. Point to ${who === 0 ? 'you' : OPP()}.`, true);
+      } else if (c.kind === 'serve' && c.snap.serveNum === 1) {
+        // a first serve that was actually out is just a fault: on to the second serve
+        S.serveNum = 2;
+        say(`Overturned! The serve was out. Fault: second serve.`);
+        later(1200, setupServe);
+      } else {
+        if (c.kind === 'serve') S.stats[1 - who].df++;
+        pointTo(who, c.kind === 'serve'
+          ? `Overturned! The second serve was out. Double fault, point to ${who === 0 ? 'you' : OPP()}.`
+          : `Overturned! The ball was out. Point to ${who === 0 ? 'you' : OPP()}.`, true);
+      }
+    } else {
+      flash('CALL STANDS', '#fbbf24');
+      Sound.groan();
+      const left = S.challenges[who];
+      const tail = ` ${nm} ${who === 0 ? 'have' : 'has'} ${left} challenge${left === 1 ? '' : 's'} left this game.`;
+      if (c.orig) {
+        pointTo(c.orig.w, `The call stands.${tail}`, c.orig.big);
+      } else {
+        // a first-serve fault that stands: on to the second serve
+        S.serveNum = 2;
+        say(`The call stands.${tail}`);
+        later(900, setupServe);
+      }
+    }
+    updateButtons();
+  }
+
+  // Close-up replay of where the ball landed, on a panel like the broadcast one.
+  function drawReview() {
+    const r = S.review;
+    if (!r) return;
+    const c = r.c, t = r.t;
+    const pw = 340, ph = 236, x0 = W - pw - 22, y0 = 22;
+    const a = clamp(t / 0.3, 0, 1);
+    ctx.save();
+    ctx.globalAlpha = a;
+    ctx.fillStyle = 'rgba(8,15,28,.92)';
+    roundRect(x0, y0, pw, ph, 12);
+    ctx.fillStyle = '#e2e8f0';
+    ctx.font = '800 13px system-ui, sans-serif';
+    ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    ctx.fillText(`CHALLENGE · ${S.names.short[r.who].toUpperCase()}`, x0 + 14, y0 + 18);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '600 11px system-ui, sans-serif';
+    ctx.fillText(`Called ${c.called.toUpperCase()} · ${c.line.name}`, x0 + pw - 14, y0 + 18);
+    // the court close-up: 1 m = 900 px, the outside of the court to the right
+    const vx = x0 + 12, vy = y0 + 34, vw = pw - 24, vh = ph - 46;
+    ctx.save();
+    ctx.beginPath(); ctx.rect(vx, vy, vw, vh); ctx.clip();
+    ctx.fillStyle = S.surf.inner;
+    ctx.fillRect(vx, vy, vw, vh);
+    const K = 900, lx = vx + vw * 0.55; // outer edge of the line
+    ctx.fillStyle = S.surf.surround;
+    ctx.fillRect(lx, vy, vx + vw - lx, vh);
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(lx - 0.05 * K, vy, 0.05 * K, vh); // the line, 5 cm wide
+    // ball path comes in from the hitter's side, then the mark
+    const bx = lx + clamp(c.d, -0.16, 0.16) * K, by = vy + vh * 0.55;
+    const k = clamp((t - 0.5) / 1.4, 0, 1);
+    if (k > 0) {
+      const sx = bx - 160, sy = vy - 20;
+      ctx.strokeStyle = 'rgba(217,242,74,.55)';
+      ctx.lineWidth = 6; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(lerp(sx, bx, k), lerp(sy, by, k)); ctx.stroke();
+      const rr = BALL_R * K * (1 + (1 - k) * 0.9);
+      ctx.fillStyle = k < 1 ? '#d9f24a' : 'rgba(217,242,74,.9)';
+      ctx.beginPath(); ctx.ellipse(lerp(sx, bx, k), lerp(sy, by, k), rr * (k < 1 ? 1 : 1.25), rr, 0, 0, Math.PI * 2); ctx.fill();
+      if (k >= 1) { ctx.strokeStyle = '#3f4a10'; ctx.lineWidth = 2; ctx.stroke(); }
+    }
+    ctx.restore();
+    // verdict
+    if (t > 2.5) {
+      const isIn = c.truthIn;
+      const mm = Math.max(1, Math.round(Math.abs(c.d - BALL_R) * 1000));
+      ctx.globalAlpha = a * clamp((t - 2.5) / 0.25, 0, 1);
+      ctx.fillStyle = isIn ? '#22c55e' : '#ef4444';
+      roundRect(x0 + pw / 2 - 70, y0 + ph - 74, 140, 52, 10);
+      ctx.fillStyle = '#fff';
+      ctx.textAlign = 'center';
+      ctx.font = '900 30px system-ui, sans-serif';
+      ctx.fillText(isIn ? 'IN' : 'OUT', x0 + pw / 2, y0 + ph - 54);
+      ctx.font = '700 11px system-ui, sans-serif';
+      ctx.fillText(isIn ? `${mm} mm on the line` : `out by ${mm} mm`, x0 + pw / 2, y0 + ph - 32);
+    }
+    ctx.restore();
+  }
+
+  // ---------- Courtside clock and serve-speed board ----------
+  const BOARD = { x: DW + 1.75, y: 5.2 };
+  function drawBoard() {
+    const { x, y } = BOARD;
+    const g = proj(x, y, 0), s = g.s;
+    const w = 1.5, z0 = 0.62, z1 = 1.62;
+    const tl = proj(x - w / 2, y, z1), br = proj(x + w / 2, y, z0);
+    // shadow and two posts
+    ctx.fillStyle = 'rgba(0,0,0,.22)';
+    ctx.beginPath(); ctx.ellipse(g.x, g.y, 0.85 * s, 0.12 * s, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#1f2937';
+    ctx.lineWidth = Math.max(1.5, 0.07 * s);
+    [-0.5, 0.5].forEach((o) => {
+      const a = proj(x + o, y, 0), b = proj(x + o, y, z0);
+      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+    });
+    // the case
+    ctx.fillStyle = '#0b1220';
+    roundRect(tl.x, tl.y, br.x - tl.x, br.y - tl.y, 0.06 * s);
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = Math.max(1, 0.03 * s);
+    ctx.stroke();
+    const cx = (tl.x + br.x) / 2, hgt = br.y - tl.y;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    // match clock
+    const secs = Math.floor(S.matchTime);
+    const clock = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = `700 ${Math.max(5, 0.1 * s)}px system-ui, sans-serif`;
+    ctx.fillText('MATCH TIME', cx, tl.y + hgt * 0.13);
+    ctx.fillStyle = '#fbbf24';
+    ctx.font = `800 ${Math.max(7, 0.27 * s)}px ui-monospace, Menlo, monospace`;
+    ctx.fillText(clock, cx, tl.y + hgt * 0.33);
+    // divider
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(tl.x + 0.1 * s, tl.y + hgt * 0.5, (br.x - tl.x) - 0.2 * s, Math.max(1, 0.015 * s));
+    // serve speed
+    const sv = S.lastServe;
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = `700 ${Math.max(5, 0.1 * s)}px system-ui, sans-serif`;
+    ctx.fillText(sv ? `SERVE SPEED · ${S.names.short[sv.who].toUpperCase()}` : 'SERVE SPEED', cx, tl.y + hgt * 0.62);
+    ctx.fillStyle = '#4ade80';
+    ctx.font = `800 ${Math.max(7, 0.22 * s)}px ui-monospace, Menlo, monospace`;
+    ctx.fillText(sv ? `${sv.kmh} km/h` : '--- km/h', cx, tl.y + hgt * 0.8);
+    ctx.fillStyle = '#64748b';
+    ctx.font = `600 ${Math.max(4, 0.085 * s)}px system-ui, sans-serif`;
+    ctx.fillText(sv ? `${Math.round(sv.kmh * 0.621)} mph` : '', cx, tl.y + hgt * 0.94);
   }
 
   // ---------- Celebrations ----------
@@ -1639,6 +1923,8 @@
     else if (S.mode === 'serving') {
       const sv = P.serve && !P.serve.idle ? P.serve : A.serve;
       if (sv && !sv.hit) { e = sv === P.serve ? P : A; tight = 0.85; lift = 1.4; }
+    } else if (S.mode === 'review' && S.review) {
+      e = { x: S.review.c.x, y: S.review.c.y }; tight = 0.55; lift = 0.3;
     } else if (S.mode === 'over' && S.handshake) {
       // two-shot of the handshake at the net
       e = { x: (P.x + A.x) / 2, y: (P.y + A.y) / 2 }; tight = 1.15; lift = 1.1;
@@ -1699,6 +1985,9 @@
       }
     }
 
+    // the clock runs during play, but not during reviews, ceremonies or after the match
+    if (!['menu', 'ceremony', 'over', 'review'].includes(S.mode)) S.matchTime += dt;
+    if (S.review) S.review.t += dt;
     updateEntity(P, dt);
     updateEntity(A, dt);
     if (P.serve) stepServe(P, dt);
@@ -2507,6 +2796,7 @@
       { y: S.ball.y + 0.01, fn: drawBall },
       { y: HALF - 0.01, fn: drawUmpire },
       ...BENCHES.map((b) => ({ y: b.y, fn: () => drawBench(b) })),
+      ...(S.mode === 'ceremony' ? [] : [{ y: BOARD.y, fn: drawBoard }]),
       ...S.judges.map((j) => ({ y: j.y, fn: () => drawJudge(j) })),
     ];
     items.sort((a, b) => b.y - a.y).forEach((it) => it.fn());
@@ -2516,6 +2806,7 @@
     ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
     drawConfetti();
     drawCeremonyBanner();
+    drawReview();
     drawFlash();
   }
 
@@ -2577,6 +2868,8 @@
     $$('.seg[data-name="sound"] button').forEach((b) => b.classList.toggle('on', (b.dataset.value === 'on') === on));
   })();
   $('#sound-toggle').addEventListener('click', () => setSound(!Sound.enabled));
+  const chBtn = $('#challenge-btn');
+  if (chBtn) chBtn.addEventListener('click', () => challenge(0));
   $('#start-btn').addEventListener('click', () => {
     if (Sound.enabled) Sound.ensure(); // browsers only allow audio after a click
     startMatch();
@@ -2610,6 +2903,7 @@
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
     if (S.mode === 'menu') return;
     const k = e.key;
+    if (k.toLowerCase() === 'c') { challenge(0); return; }
     if (k === 'ArrowLeft') { setAim('left'); e.preventDefault(); return; }
     if (k === 'ArrowRight') { setAim('right'); e.preventDefault(); return; }
     if (k === 'ArrowUp' || k === 'ArrowDown') { setAim('center'); e.preventDefault(); return; }
