@@ -240,6 +240,8 @@ canvas#court {
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
 }
+.shot-row { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.shot.smash.live { border-color: #f97316; box-shadow: 0 0 0 2px rgba(249,115,22,.35); }
 .serve-row { grid-template-columns: auto repeat(3, 1fr); align-items: stretch; margin-bottom: 8px; }
 .serve-row.hidden { display: none; }
 .row-label { align-self: center; color: var(--muted); font-size: 13px; text-transform: uppercase; letter-spacing: .6px; padding-right: 4px; }
