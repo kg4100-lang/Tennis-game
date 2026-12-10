@@ -517,6 +517,7 @@
     if (inc.kind === 'drop') { txt = 'Drop!'; col = 'var(--warn)'; }
     else if (inc.kind === 'lob') { txt = 'Lob, smash it!'; col = 'var(--good)'; }
     else if (inc.kind === 'smash') { txt = 'SMASH!'; col = 'var(--bad)'; }
+    else if (inc.kind === 'deeplob') { txt = 'Lob over you!'; col = 'var(--warn)'; }
     else if (p < 0.38) { txt = 'Soft'; col = 'var(--good)'; }
     else if (p < 0.62) { txt = 'Medium'; col = 'var(--warn)'; }
     else { txt = 'Heavy'; col = 'var(--bad)'; }
@@ -530,7 +531,7 @@
       const shot = b.dataset.shot;
       let enabled = false;
       if (d && !d.choice) {
-        enabled = shot === 'smash' ? !!d.high : shot === 'slice' || shot === 'drop' ||
+        enabled = shot === 'smash' ? !!d.high : shot === 'lob' ? !!d.oppNet && !d.high : shot === 'slice' || shot === 'drop' ||
           (shot === 'forehand' && d.side === 'fh') || (shot === 'backhand' && d.side === 'bh');
       }
       b.disabled = !enabled && !(d && d.choice === shot);
@@ -652,6 +653,7 @@
     if (key !== S.chKey) { S.chKey = key; S.challenges = [3, 3]; } // 3 reviews each, every game
     S.pointWinner = null;
     S.handshake = false;
+    S.co = null;
     P.cel = A.cel = null;
     S.segs = [];
     S.decision = null;
@@ -663,18 +665,22 @@
     setupServe();
   }
 
+  // Where both players stand for the next serve.
+  function servePlaces() {
+    const deuce = isDeuceSide();
+    return currentServer() === 0
+      ? { p: [deuce ? 0.8 : -0.8, -0.5], a: [deuce ? -2.7 : 2.7, L + 0.9] }
+      : { a: [deuce ? -0.8 : 0.8, L + 0.5], p: [deuce ? 2.7 : -2.7, -0.9] };
+  }
+
   function setupServe() {
     S.segs = [];
     S.decision = null;
     const srv = currentServer();
     const deuce = isDeuceSide();
-    if (srv === 0) {
-      place(P, deuce ? 0.8 : -0.8, -0.5);
-      place(A, deuce ? -2.7 : 2.7, L + 0.9);
-    } else {
-      place(A, deuce ? -0.8 : 0.8, L + 0.5);
-      place(P, deuce ? 2.7 : -2.7, -0.9);
-    }
+    const sp = servePlaces();
+    place(P, ...sp.p);
+    place(A, ...sp.a);
     const s = srv === 0 ? P : A;
     P.serve = A.serve = null;
     S.ball = { x: s.x - racketSide(s) * 0.22, y: s.y, z: SHOULDER_H - 0.44, visible: true };
@@ -848,6 +854,15 @@
       [0.32, [-0.3, -0.52], [-0.22, -0.36], -2.5, 0.08, 0, -0.07],
       [SWING_AFTER, ...READY],
     ],
+    // lob: racket low with an open face, then lifted up and over, finishing high
+    lob: [
+      [-SWING_BEFORE, ...READY],
+      [-0.24, [0.46, -0.32], [0.15, -0.1], 2.25, 0.14, 0, 0.04],
+      [0, [0.6, -0.32], [-0.15, -0.2], 1.8, 0.14, 0, 0],
+      [0.22, [0.4, 0.34], [-0.3, -0.15], 0.6, 0.06, 0.02, -0.06],
+      [0.36, [0.3, 0.42], [-0.3, -0.18], 0.4, 0.05, 0, -0.05],
+      [SWING_AFTER, ...READY],
+    ],
     // drop shot: a short, soft version of the slice
     drop: [
       [-SWING_BEFORE, ...READY],
@@ -869,7 +884,7 @@
       if (t < -SWING_BEFORE || t >= 0) return null;
       // your racket goes back for the shot you picked; the CPU shapes up for a drive
       const ch = who === 0 && S.decision && S.decision.choice;
-      key = ch ? { forehand: 'fh', backhand: 'bh', slice: 'slice', drop: 'drop', smash: 'smash' }[ch]
+      key = ch ? { forehand: 'fh', backhand: 'bh', slice: 'slice', drop: 'drop', smash: 'smash', lob: 'lob' }[ch]
         : S.hitAt.key || e.side;
     } else return null;
     const K = STROKES[key] || STROKES[e.side] || STROKES.fh;
@@ -1121,7 +1136,7 @@
   }
 
   function openDecision(side, total, inc) {
-    S.decision = { side, total, start: S.time, choice: null, prep: 0, high: inc.kind === 'lob' };
+    S.decision = { side, total, start: S.time, choice: null, prep: 0, high: inc.kind === 'lob', oppNet: atNet(A) };
     setIncoming(inc);
     const sideTxt = side === 'fh'
       ? '<span class="fh">FOREHAND</span>'
@@ -1129,6 +1144,9 @@
     const extra = inc.kind === 'drop' ? ' Drop shot, so sprint forward!' : inc.kind === 'serve' ? ' Return of serve.' : '';
     if (inc.kind === 'lob') say(`${OPP()} throws up a lob over you at the net. <b>SMASH it!</b> (5 or M)`);
     else if (inc.kind === 'smash') say(`${OPP()} smashes it at you! React!`);
+    else if (inc.kind === 'deeplob') say(`${OPP()}'s lob goes over your head! Run it down…`);
+    else if (inc.kind === 'drop' && inc.perfect) say(`Superb drop shot from ${OPP()}! Sprint, you <i>might</i> get there…`);
+    else if (atNet(A) && inc.kind !== 'drop') say(`Ball coming to your ${sideTxt}. ${OPP()} is at the net: pass them, <b>lob</b> it deep (6 or L) or drop it short!`);
     else say(`Ball coming to your ${sideTxt}.${extra} ${atNet(P) ? 'Volley it!' : 'Choose a shot!'}`);
     updateButtons();
   }
@@ -1139,10 +1157,11 @@
     if (shot === 'forehand' && d.side !== 'fh') return;
     if (shot === 'backhand' && d.side !== 'bh') return;
     if (shot === 'smash' && !d.high) return;
+    if (shot === 'lob' && (!d.oppNet || d.high)) return;
     d.choice = shot;
     d.prep = clamp(1 - (S.time - d.start) / d.total, 0, 1);
     const q = d.prep > 0.7 ? 'Early prep, great.' : d.prep > 0.4 ? 'Decent prep.' : 'Rushed!';
-    const names = { forehand: 'Forehand', backhand: 'Backhand', slice: 'Slice', drop: 'Drop shot', smash: 'Smash' };
+    const names = { forehand: 'Forehand', backhand: 'Backhand', slice: 'Slice', drop: 'Drop shot', smash: 'Smash', lob: 'Lob' };
     say(`${names[shot]} ${S.aim === 'center' ? 'through the middle' : `aimed ${S.aim}`}. ${q}`);
     updateButtons();
   }
@@ -1164,7 +1183,7 @@
 
     P.swing = 1;
     P.side = d.side;
-    P.stroke = { forehand: 'fh', backhand: 'bh', slice: 'slice', drop: 'drop', smash: 'smash' }[d.choice];
+    P.stroke = { forehand: 'fh', backhand: 'bh', slice: 'slice', drop: 'drop', smash: 'smash', lob: 'lob' }[d.choice];
     const shot = d.choice, prep = d.prep, p = inc.pressure;
     const lateness = 1 - prep;
     const aimRisk = S.aim === 'center' ? 0 : 0.04;
@@ -1177,6 +1196,11 @@
       kind = 'smash';
       err = 0.05 + lateness * 0.14 + aimRisk * 0.5;
       pr = 0.97;
+    } else if (shot === 'lob') {
+      // over the net player's head; for a lob, pr is how likely it is to clear them
+      kind = 'lob';
+      err = 0.06 + p * 0.2 + lateness * 0.1 + aimRisk * 0.5;
+      pr = 0.38 + prep * 0.32 - p * 0.15;
     } else if (shot === 'forehand') {
       kind = 'drive';
       err = 0.05 + p * 0.3 + lateness * 0.12 + aimRisk;
@@ -1193,13 +1217,16 @@
       kind = 'drop';
       err = 0.1 + p * 0.45 + lateness * 0.15 + (fromDrop ? -0.05 : 0);
       pr = 0.5;
-      dropWin = clamp(0.2 + prep * 0.3 - p * 0.3 - (S.aiOOP ? 0.25 : 0), 0.03, 0.6);
+      dropWin = clamp(0.2 + prep * 0.3 - p * 0.3 - (S.aiOOP ? 0.25 : 0), 0.03, 0.5);
     }
     if (inc.kind === 'serve' && kind === 'drive') err += 0.03;
     // a lob over your head is awkward to play any other way than a smash
     if (inc.kind === 'lob' && kind !== 'smash') err += 0.14;
     // a CPU smash is very hard to get back at all
     if (inc.kind === 'smash') err += 0.25;
+    // running back for a lob: hard to do much more than get it back
+    if (inc.kind === 'deeplob') { err += 0.12; if (kind === 'drive') pr -= 0.2; }
+    if (kind === 'lob') err -= 0.05 * skillMod('touch');
 
     // Career skills (no effect in quick matches)
     if (kind === 'drive') pr += 0.15 * skillMod('power');
@@ -1207,7 +1234,7 @@
     if (kind === 'slice') err -= 0.03 * skillMod('touch');
     if (kind === 'drop') {
       err -= 0.1 * skillMod('touch');
-      dropWin = clamp(dropWin + 0.15 * skillMod('touch'), 0.02, 0.7);
+      dropWin = clamp(dropWin + 0.15 * skillMod('touch'), 0.02, 0.5);
     }
     err *= 1 - 0.6 * skillMod('control');
 
@@ -1217,14 +1244,14 @@
     else {
       const sgn = S.aim === 'left' ? -1 : 1;
       aimX = sgn * rand(2.5, 3.4);
-      if (kind !== 'drop' && kind !== 'smash') {
+      if (kind !== 'drop' && kind !== 'smash' && kind !== 'lob') {
         pr += 0.08;
         if (Math.abs(A.x) > 0.6 && Math.sign(A.x) !== sgn) pr += 0.12;
       }
     }
-    if (S.aiOOP && kind !== 'drop') pr += 0.25;
+    if (S.aiOOP && kind !== 'drop' && kind !== 'lob') pr += 0.25;
     S.aiOOP = false;
-    if (fromDrop) S.playerOOP = true;
+    if (fromDrop || inc.kind === 'deeplob') S.playerOOP = true;
     pr = clamp(pr, 0.05, 0.97);
     err = clamp(err, 0.01, 0.85);
 
@@ -1245,7 +1272,7 @@
     updateRally();
     setIncoming(null);
     // a soft reply to a CPU waiting at the net sits up for an overhead
-    if (atNet(A) && kind !== 'smash' && kind !== 'drop' && (kind === 'slice' || pr < 0.4) && Math.random() < 0.4) {
+    if (atNet(A) && kind !== 'smash' && kind !== 'drop' && kind !== 'lob' && (kind === 'slice' || pr < 0.4) && Math.random() < 0.4) {
       say(`Your reply floats up and ${OPP()} is waiting at the net…`);
       shoot(0, 'lob', 0.2, rand(-1, 1), 0, 'lob');
       return;
@@ -1254,7 +1281,7 @@
   }
 
   function errorText(who, shot, type) {
-    const n = { forehand: 'forehand', backhand: 'backhand', slice: 'slice', drop: 'drop shot', drive: 'drive', smash: 'smash' }[shot] || 'shot';
+    const n = { forehand: 'forehand', backhand: 'backhand', slice: 'slice', drop: 'drop shot', drive: 'drive', smash: 'smash', lob: 'lob' }[shot] || 'shot';
     const where = type === 'net' ? 'into the net' : type === 'long' ? 'long' : 'wide';
     return who === 0 ? `Your ${n} goes ${where}.` : `${OPP()}'s ${n} goes ${where}. Point to you!`;
   }
@@ -1266,7 +1293,8 @@
     const from = { ...S.ball };
     const r = Math.random();
     const soft = kind === 'drop' || kind === 'slice';
-    const type = soft ? (r < 0.62 ? 'net' : r < 0.8 ? 'long' : 'wide') : (r < 0.4 ? 'net' : r < 0.72 ? 'long' : 'wide');
+    const type = kind === 'lob' ? (r < 0.12 ? 'net' : r < 0.8 ? 'long' : 'wide')
+      : soft ? (r < 0.62 ? 'net' : r < 0.8 ? 'long' : 'wide') : (r < 0.4 ? 'net' : r < 0.72 ? 'long' : 'wide');
     const dur = (kind === 'smash' ? 0.7 : 1.2) * S.ts;
     const done = () => { flash(type === 'net' ? 'NET' : 'OUT', '#fbbf24'); cb(type); };
     S.segs = [];
@@ -1296,7 +1324,7 @@
       const outCall = makeCall(bx, by, 'out', hitter, 'rally', dX > dY
         ? { axis: 'x', at: sx * SW, out: sx, name: 'sideline' }
         : { axis: 'y', at: farBase, out: dir, name: 'baseline' });
-      addSeg(from, { x: bx, y: by, z: 0 }, dur * 0.75, kind === 'slice' ? 0.7 : 1.4, () => {
+      addSeg(from, { x: bx, y: by, z: 0 }, dur * (kind === 'lob' ? 1.5 : 0.75), kind === 'slice' ? 0.7 : kind === 'lob' ? 5 : 1.4, () => {
         mark({ x: bx, y: by });
         S.lastCall = outCall;
         callLine(bx, by, 'OUT!');
@@ -1314,6 +1342,9 @@
     const from = { ...S.ball };
     const recv = r === 0 ? P : A;
     const recvAtNet = atNet(recv);
+    // a lob either clears the net player (pr = chance) or sits up for their smash
+    let deepLob = false;
+    if (kind === 'lob') deepLob = Math.random() < clamp(pr, 0.1, 0.8);
     let by;
     if (kind === 'drive') by = farBase - dir * rand(1.6, 4.5);
     else if (kind === 'slice') by = farBase - dir * rand(2.8, 6);
@@ -1329,6 +1360,9 @@
     if (kind === 'smash') {
       // it kicks up high off the court; a defender has to scramble well back for it
       contact = { x: clamp(bx * 1.25, -6.5, 6.5), y: farBase + dir * rand(1.6, 3), z: 1.5 };
+    } else if (kind === 'lob' && deepLob) {
+      // over their head: they have to turn and chase it back to the baseline
+      contact = { x: clamp(bx * 1.1, -SW - 0.5, SW + 0.5), y: farBase + dir * rand(1.2, 2.2), z: 1.1 };
     } else if (kind === 'lob') {
       // floats over the net player: they meet it up high with an overhead
       volley = true;
@@ -1343,10 +1377,15 @@
     const surf = S.surf;
     if (kind === 'drive') pr += surf.pace;
     else if (kind === 'slice') pr += surf.slice;
-    else if (kind === 'drop') dropWin = clamp(dropWin + surf.drop, 0, 0.75);
+    else if (kind === 'drop') {
+      // a drop to someone already at the net is easy to reach
+      if (recvAtNet) dropWin *= 0.4;
+      // even a perfect drop shot is only a 50-50 on whether they get there
+      dropWin = clamp(dropWin + surf.drop, 0, 0.5);
+    }
     pr = clamp(pr, 0.05, 0.97);
 
-    let total = ({ drive: 1.6 - 0.6 * pr, slice: 1.85, smash: 0.72, lob: 2.05 }[kind] || 1.55) * S.ts;
+    let total = ({ drive: 1.6 - 0.6 * pr, slice: 1.85, smash: 0.72, lob: deepLob ? 2.3 : 2.05 }[kind] || 1.55) * S.ts;
     if (volley && kind !== 'lob') total *= 0.72;
     const peak1 = { drive: 1.0 + (1 - pr) * 0.9, slice: 0.6, smash: 0.12, lob: 5.2 }[kind] ?? 2.0;
     const peak2 = ({ drive: 0.8, slice: 0.35, smash: 2.1, lob: 0.9 }[kind] ?? 0.25) * surf.bounce;
@@ -1354,7 +1393,7 @@
     let unreachable;
     if (kind === 'drop') unreachable = Math.random() < dropWin;
     else if (kind === 'smash') unreachable = Math.random() < (hitter === 0 ? 0.8 : 0.84);
-    else if (kind === 'lob') unreachable = Math.random() < 0.12;      // a lob that clears them entirely
+    else if (kind === 'lob') unreachable = deepLob && Math.random() < 0.45; // clears them and they can't catch it
     else {
       unreachable = pr > 0.78 && Math.random() < (pr - 0.78) * 2.2;
       if (recvAtNet && !unreachable) unreachable = Math.random() < 0.1 + pr * 0.25; // passing shot
@@ -1367,11 +1406,14 @@
       if (!unreachable) flash('SMASH!', hitter === 0 ? '#d9f24a' : '#f87171');
     }
 
-    const incPressure = kind === 'drop' ? 0.5 : kind === 'lob' ? 0.2 : pr;
+    const incPressure = kind === 'drop' ? 0.5 : kind === 'lob' ? (deepLob ? 0.72 : 0.2) : pr;
+    const perfectDrop = kind === 'drop' && dropWin >= 0.45;
+    if (perfectDrop) later(200, () => flash('WHAT A DROP!', '#fbbf24'));
     const names = { forehand: 'forehand', backhand: 'backhand', slice: 'slice', drop: 'drop shot', smash: 'smash' };
     const winMsg = hitter === 0
       ? (kind === 'drop' ? `Drop shot winner! ${OPP()} couldn't get there.`
         : kind === 'smash' ? `Smash winner! ${OPP()} had no chance.`
+        : kind === 'lob' ? `Lob winner! Right over ${OPP()}'s head.`
         : recvAtNet ? `Passing shot! Right past ${OPP()} at the net.`
         : `${cap(names[shotName] || 'shot')} winner!`)
       : (kind === 'drop' ? `${OPP()} drop shot winner. Couldn't get there.`
@@ -1382,7 +1424,8 @@
 
     deliver(r, {
       from, bounce: { x: bx, y: by }, contact, total, peak1, peak2, volley,
-      inc: { pressure: incPressure, kind }, unreachable, kind, winMsg,
+      inc: { pressure: incPressure, kind: deepLob ? 'deeplob' : kind, perfect: perfectDrop },
+      unreachable, kind: deepLob ? 'deeplob' : kind, winMsg,
     });
   }
   // inside the service line = up at the net
@@ -1400,6 +1443,7 @@
     if (inc.kind === 'serve') miss += 0.03;
     if (inc.kind === 'smash') miss += 0.25;
     if (inc.kind === 'lob') miss = 0.06 + 0.08 * (1 - sk);
+    if (inc.kind === 'deeplob') miss += 0.12;
 
     const kindGuess = inc.kind === 'lob' ? 'smash' : inc.pressure > 0.62 ? 'slice' : 'drive';
     if (Math.random() < miss) {
@@ -1426,7 +1470,16 @@
     } else if (atNet(P) && Math.random() < 0.45 - (inc.kind === 'smash' ? 0.2 : 0)) {
       // you're up at the net: throw up a lob over your head
       kind = 'lob';
-      pr = 0.2;
+      pr = 0.22 + sk * 0.25;
+    } else if (inc.kind === 'deeplob') {
+      // chased back for your lob: just get it back
+      kind = Math.random() < 0.55 ? 'slice' : 'drive';
+      pr = 0.12 + rand(0, 0.15);
+      S.aiOOP = true;
+    } else if (aiAtNet && !atNet(P) && Math.random() < 0.28) {
+      // at the net with you back on the baseline: a soft drop volley
+      kind = 'drop';
+      pr = 0.5;
     } else if (inc.kind === 'drop') {
       kind = Math.random() < 0.5 ? 'slice' : 'drive';
       pr = 0.2 + rand(0, 0.2);
@@ -1462,8 +1515,12 @@
     const aiNet = inc.kind === 'drop' || aiAtNet || (kind === 'drive' && pr > 0.62 && Math.random() < 0.3);
     moveTo(A, A.x * 0.35, aiNet ? HALF + (aiAtNet ? 2.6 : 3.4) : L + 0.6, 0.9 * S.ts);
 
-    const dropWin = kind === 'drop' ? 0.12 + 0.2 * sk : 0;
-    if (kind === 'drop') say(`${OPP()} tries a drop shot!`);
+    // now and then the CPU finds a perfect drop: then it's a 50-50 whether you get there
+    let dropWin = 0;
+    if (kind === 'drop') {
+      dropWin = Math.random() < 0.18 + 0.25 * sk ? 0.5 : (aiAtNet ? 0.25 : 0.12) + 0.2 * sk;
+      say(aiAtNet ? `${OPP()} plays a drop volley!` : `${OPP()} tries a drop shot!`);
+    }
     A.stroke = kind === 'drive' ? A.side : kind;
     shoot(1, kind, pr, aimX, dropWin, kind);
   }
@@ -1516,8 +1573,73 @@
       later(c.round ? 2500 : S.isFinal ? 3900 : 4000, handshake);
     } else {
       // a bit longer to decide on a challenge when the call went against you
-      later((ev && ev !== 'point' ? 2300 : 1700) + (canChallenge(0) ? 900 : 0), startPoint);
+      later((ev && ev !== 'point' ? 2300 : 1700) + (canChallenge(0) ? 900 : 0),
+        needsChangeover(ev) ? () => changeover(ev === 'set') : startPoint);
     }
+  }
+
+  // ---------- Changeovers ----------
+  // As on the tour: players go to their benches after the 1st, 3rd, 5th... game
+  // of a set (every two games), and after every set.
+  function needsChangeover(ev) {
+    if (ev === 'set') return true;
+    if (ev !== 'game') return false;
+    const [a, b] = S.score.games;
+    return (a + b) % 2 === 1;
+  }
+  const seatOf = (who) => { const b = BENCHES[who]; return { x: b.x + 0.04, y: b.y + 0.5 }; };
+
+  function changeover(afterSet) {
+    const co = { afterSet, phase: 'walk' };
+    S.co = co;
+    S.mode = 'changeover';
+    S.lastCall = null; S.pointWinner = null;
+    S.segs = []; S.decision = null; S.incoming = null; S.hitAt = null;
+    S.ball.visible = false;
+    P.serve = A.serve = null;
+    P.swing = A.swing = 0;
+    P.side = A.side = 'fh';
+    updateButtons();
+    say(`${afterSet ? 'End of the set.' : 'Changeover.'} The players head to their benches… <span class="hint">(Space to skip)</span>`);
+    const walk = 4.2 * (afterSet ? 1.05 : 1), rest = afterSet ? 5.2 : 3.4, back = 3.8;
+    const live = () => S.co === co && S.mode === 'changeover';
+    [P, A].forEach((e, who) => {
+      const seat = seatOf(who);
+      e.cel = { kind: 'benchWalk', t: 0 };
+      moveTo(e, seat.x + 0.5, seat.y, walk - 0.5);   // up to the bench...
+    });
+    later((walk - 0.45) * 1000, () => {
+      if (!live()) return;
+      [P, A].forEach((e, who) => { const seat = seatOf(who); moveTo(e, seat.x, seat.y, 0.4); }); // ...and sit down
+    });
+    later(walk * 1000, () => {
+      if (!live()) return;
+      co.phase = 'sit';
+      [P, A].forEach((e, who) => { const seat = seatOf(who); place(e, seat.x, seat.y); e.cel = { kind: 'sit', t: who * 0.9 }; });
+    });
+    later((walk + rest) * 1000, () => {
+      if (!live()) return;
+      co.phase = 'back';
+      umpireSay('Time.', 1.6);
+      const sp = servePlaces();
+      [[P, sp.p], [A, sp.a]].forEach(([e, to]) => {
+        e.cel = { kind: 'benchWalk', t: 0 };
+        moveTo(e, to[0], to[1], back);
+      });
+    });
+    later((walk + rest + back + 0.2) * 1000, () => { if (live()) endChangeover(); });
+  }
+
+  function endChangeover() {
+    S.co = null;
+    P.cel = A.cel = null;
+    startPoint();
+  }
+
+  function skipChangeover() {
+    if (S.mode !== 'changeover') return;
+    S.timers = [];
+    endChangeover();
   }
 
   function statsTable(names) {
@@ -1593,7 +1715,7 @@
       const stride = clamp(0.75 + e.v * 0.2, 0.9, 2.2);
       e.phase += step * (Math.PI * 2) / stride;
       e.dirX = lerp(e.dirX || 0, dx / d, 1 - Math.exp(-dt * 12));
-      e.run = clamp((e.v - 1.6) / 1.8, 0, 1); // 0 = shuffle, 1 = flat-out sprint
+      e.run = e.cel && e.cel.kind === 'benchWalk' ? 0 : clamp((e.v - 1.6) / 1.8, 0, 1); // 0 = shuffle, 1 = flat-out sprint
     } else {
       e.moving = Math.max(0, e.moving - dt * 5);
     }
@@ -1618,7 +1740,7 @@
     const c = S.lastCall;
     return !!(c && c.challenger === who && !c.reviewed && (c.orig || c.fault1) &&
       S.challenges[who] > 0 && !S.handshake &&
-      !['review', 'menu', 'ceremony', 'serving', 'rally'].includes(S.mode));
+      !['review', 'menu', 'ceremony', 'serving', 'rally', 'changeover'].includes(S.mode));
   }
 
   // The CPU challenges tight calls more often than obvious ones.
@@ -1813,7 +1935,9 @@
   // so the close-up shows your face like a TV shot would.
   function facesCamera(e) {
     const k = e.cel && e.cel.kind;
-    return !!k && !(e.swing > 0) && ['point', 'game', 'set', 'match'].includes(k) && !(k === 'point' && e.cel.t > 1.6);
+    if (k === 'sit') return true;
+    if (k === 'benchWalk') return e.ty < e.y - 0.3; // walking back toward the camera
+    return !!k && !(e.swing > 0) && ['point', 'game', 'set', 'match'].includes(k) && !((k === 'point' || k === 'game') && e.cel.t > 1.6);
   }
 
   // Expression for the face: roaring after big points, smiling with silverware.
@@ -1822,7 +1946,8 @@
     if (!c) return 'neutral';
     switch (c.kind) {
       case 'point': return c.t < 1.3 ? 'shout' : 'neutral';
-      case 'game': case 'set': return 'shout';
+      case 'game': return c.t < 1.0 ? 'shout' : 'neutral';
+      case 'set': return 'shout';
       case 'match': return c.t < 2.4 ? 'shout' : 'smile';
       case 'sad': return 'sad';
       case 'trophy': case 'medal': case 'clap': case 'shake': return 'smile';
@@ -1914,8 +2039,11 @@
         // a clenched fist pulled in at chest height ("come on!"), not raised in the air
         return { rh: [0.22, -0.45], th: [-0.1, -0.12 - pump(8) * 0.1], ang: sg * 0.9, crouch: 0.07, lift: 0 };
       case 'game':
+        // a game is just a quiet clenched fist and a nod, then back to business
+        if (t > 1.8) return null;
+        return { rh: [0.22, -0.45], th: [-0.12, -0.14 - pump(6) * 0.07], ang: sg * 0.9, crouch: 0.05, lift: 0 };
       case 'set': {
-        const big = c.kind === 'set' ? 1.4 : 1;
+        const big = 1.4;
         if (t < 1.1) {
           // jumping, racket and fist thrust to the sky
           return { rh: [0.3, 0.52 + pump(7) * 0.06], th: [-0.3, 0.42 + pump(7) * 0.14], ang: sg * 0.25,
@@ -1954,7 +2082,15 @@
         return { rh: [0.42, 0.55 + Math.sin(t * 3) * 0.03], th: [-0.42, 0.55 + Math.sin(t * 3 + 1) * 0.03], ang: 0,
           crouch: 0, lift: 0, kneel: true, noRacket: true, racketDown: true, headBack: true };
       case 'walk':
-        return null; // normal walking stride on the way to the net
+      case 'benchWalk':
+        return null; // normal walking stride
+      case 'sit': {
+        // sat on the bench, racket down, elbows on the knees; every few seconds a drink
+        const u = t % 3.4;
+        const sip = u > 1.2 && u < 2.4 ? smooth(Math.min(u - 1.2, 2.4 - u) / 0.3) : 0;
+        return { rh: [lerp(0.2, 0.07, sip), lerp(-0.4, 0.1, sip)], th: [-0.2, -0.42], ang: 0,
+          crouch: 0, lift: 0, sit: true, noRacket: true, racketDown: true, bottle: true, headBack: sip > 0.6 };
+      }
       case 'shake': {
         // right hands meet over the net, racket switched to the other hand
         const b = Math.sin(t * 9) * 0.025 * (t < 1.2 ? 1 : 0);
@@ -2110,7 +2246,7 @@
         if (c.t < 1.5) { const h = proj(e.x, e.y, 2.35); bubble(h.x, h.y, 'YESSS!!', true); }
         return;
       }
-      const show = c.kind === 'match' ? c.t < 2.2 : (c.kind === 'game' || c.kind === 'set') ? c.t < 1.7 : false;
+      const show = c.kind === 'match' ? c.t < 2.2 : c.kind === 'set' ? c.t < 1.7 : false;
       if (!show) return;
       const h = proj(e.x, e.y, 2.35);
       bubble(h.x, h.y, c.kind === 'match' ? 'YESSSS!!!' : c.shout, true);
@@ -2135,7 +2271,14 @@
     } else if ((S.mode === 'pointOver' || S.mode === 'over') && S.pointWinner !== null) {
       e = S.pointWinner === 0 ? P : A;
       const k = e.cel && e.cel.kind;
-      tight = k === 'match' ? 1.0 : (k === 'game' || k === 'set') ? 0.95 : 0.85;
+      tight = k === 'match' ? 1.0 : k === 'set' ? 0.95 : 0.85;
+    } else if (S.mode === 'changeover') {
+      // keep both players in the picture: frame the box around them
+      const pts = [P, A].flatMap((q) => [proj(q.x, q.y, 0), proj(q.x, q.y, 2.0)]);
+      const xs = pts.map((q) => q.x), ys = pts.map((q) => q.y);
+      const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+      const z = clamp(Math.min((W * 0.8) / Math.max(1, x1 - x0), (H * 0.75) / Math.max(1, y1 - y0)), 1, 2.6);
+      return { x: (x0 + x1) / 2, y: (y0 + y1) / 2, z };
     } else if (S.mode === 'ceremony') {
       const f = proj(S.cer && S.cer.runner ? 0.3 : -0.55, HALF - 2.2, 1.25);
       const g = proj(0, HALF - 2.2, 0);
@@ -2449,9 +2592,10 @@
     const pose = e.serve && !(e.swing > 0) ? servePose(e)
       : strokePose(e) || (e.cel && !(e.swing > 0) ? celebPose(e) : null);
     const kneel = !!(pose && pose.kneel);
+    const sit = !!(pose && pose.sit);
     const crouch = pose ? pose.crouch : 0.04 * (1 - mv) + (e.swing > 0 ? 0.03 : 0);
     const jump = pose ? pose.lift : 0;
-    const hipH = kneel ? 0.56 : 0.95 - crouch + bob + jump;
+    const hipH = sit ? 0.52 : kneel ? 0.56 : 0.95 - crouch + bob + jump;
     if (!pose) lean = lat * (0.1 + 0.12 * run);
     else if (pose.lean) lean = pose.lean + lat * 0.08; // weight shifts through the stroke
 
@@ -2462,6 +2606,12 @@
         // kneeling: knees on the court, shins hidden behind
         const knee = P(side * 0.15, 0.06);
         return { side, hip, knee, ankle: P(side * 0.17, 0.1) };
+      }
+      if (sit) {
+        // seated: thighs come forward (toward the camera), shins down to the court
+        const kx = P(side * 0.17, 0).x;
+        const knee = { x: kx, y: hip.y + 0.1 * s };
+        return { side, hip, knee, ankle: { x: kx + side * 0.02 * s, y: p.y + 0.12 * s } };
       }
       // running gait: one foot pushes off the court while the other swings through,
       // heel kicking up behind and the knee driving forward
@@ -2681,6 +2831,17 @@
       if (pose.trophy && S.cer) {
         const mid = { x: (A1.hand.x + A2.hand.x) / 2, y: Math.min(A1.hand.y, A2.hand.y) + 0.02 * s };
         drawTrophy(mid.x, mid.y, s, S.cer.trophy);
+      }
+      if (pose.bottle) {
+        // a drinks bottle (in the drinks sponsor's colour, if there is one)
+        const col = (lk.sponsor && lk.sponsor.drinks && lk.sponsor.drinks.col) || '#38bdf8';
+        const h = A1.hand;
+        ctx.fillStyle = col;
+        ctx.beginPath(); ctx.roundRect(h.x - 0.035 * s, h.y - 0.13 * s, 0.07 * s, 0.17 * s, 0.02 * s); ctx.fill();
+        ctx.strokeStyle = 'rgba(0,0,0,.3)'; ctx.lineWidth = Math.max(0.5, 0.008 * s); ctx.stroke();
+        ctx.fillStyle = '#f8fafc';
+        ctx.fillRect(h.x - 0.02 * s, h.y - 0.16 * s, 0.04 * s, 0.03 * s);
+        drawArm(A1, lk.wrist !== 'none'); // fingers round the bottle
       }
       if (pose.plate) {
         const mid = { x: (A1.hand.x + A2.hand.x) / 2, y: (A1.hand.y + A2.hand.y) / 2 - 0.02 * s };
@@ -3076,8 +3237,8 @@
     drawAimGuide();
     // painter's order: far → near
     const items = [
-      { y: A.y, fn: () => drawPlayer(A, true) },
-      { y: P.y, fn: () => drawPlayer(P, S.mode === 'ceremony' || facesCamera(P)) },
+      { y: A.y - (A.cel && A.cel.kind === 'sit' ? 0.8 : 0), fn: () => drawPlayer(A, true) },
+      { y: P.y - (P.cel && P.cel.kind === 'sit' ? 0.8 : 0), fn: () => drawPlayer(P, S.mode === 'ceremony' || facesCamera(P)) },
       { y: HALF, fn: drawNet },
       { y: S.ball.y + 0.01, fn: drawBall },
       { y: HALF - 0.01, fn: drawUmpire },
@@ -3190,6 +3351,7 @@
     if (S.mode === 'menu') return;
     const k = e.key;
     if (k.toLowerCase() === 'c') { challenge(0); return; }
+    if (S.mode === 'changeover' && (k === ' ' || k === 'Enter')) { skipChangeover(); e.preventDefault(); return; }
     if (k === 'ArrowLeft') { setAim('left'); e.preventDefault(); return; }
     if (k === 'ArrowRight') { setAim('right'); e.preventDefault(); return; }
     if (k === 'ArrowUp' || k === 'ArrowDown') { setAim('center'); e.preventDefault(); return; }
@@ -3198,7 +3360,7 @@
       if (m) serve(0, m);
       return;
     }
-    const m = { 1: 'forehand', 2: 'backhand', 3: 'slice', 4: 'drop', 5: 'smash', f: 'forehand', b: 'backhand', s: 'slice', d: 'drop', m: 'smash' }[k.toLowerCase()];
+    const m = { 1: 'forehand', 2: 'backhand', 3: 'slice', 4: 'drop', 5: 'smash', 6: 'lob', f: 'forehand', b: 'backhand', s: 'slice', d: 'drop', m: 'smash', l: 'lob' }[k.toLowerCase()];
     if (m) choose(m);
   });
 
