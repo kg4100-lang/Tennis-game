@@ -146,6 +146,7 @@ window.CourtsideCareer = (() => {
     const sponsor = {};
     if (d.apparel) { const b = brand(d.apparel.brand); sponsor.apparel = { name: b.name, col: b.col }; }
     if (d.shoes) { const b = brand(d.shoes.brand); sponsor.shoes = { name: b.name, col: b.col }; }
+    if (d.drink) { const b = brand(d.drink.brand); sponsor.drinks = { name: b.name, col: b.col }; } // bottle at changeovers
     return { ...pl.look, sponsor };
   }
   // Good players on the tour are sponsored too.
